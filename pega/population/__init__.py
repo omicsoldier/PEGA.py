@@ -91,9 +91,14 @@ def generate_random(
     if allow_duplicates:
         return [_rand() for _ in range(n)]
 
-    seen: set[str] = set()
+    # A dict, not a set: both de-duplicate, but iterating a set of strings
+    # follows their hashes, and Python randomises string hashing per
+    # process. Returning list(set) therefore gave a different *order* on
+    # every run of the same seed, which is enough to make a seeded GA run
+    # irreproducible — selection, pairing and elitism all read by index.
+    seen: dict[str, None] = {}
     while len(seen) < n:
-        seen.add(_rand())
+        seen[_rand()] = None
     return list(seen)
 
 
@@ -296,6 +301,10 @@ def score_sequences(
             jobs=jobs,
             validate=False,
             _skip_prepare=True,
+            # This returns a DataFrame; it does not write one. Without
+            # this, every call left a timestamped TSV in results_PEGA/ —
+            # one per generation of every GA run.
+            _no_export=True,
         )
     finally:
         os.unlink(tmp_path)

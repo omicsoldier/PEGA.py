@@ -602,7 +602,82 @@ for p in pega.list_predictors(available_only=True):
 
 ---
 
-## Genetic algorithm
+## Peptide design — GA, PSO and differential evolution
+
+Three optimisers, one interface. All take a starting list of peptides and
+an `Objective`, and return the same result object, so swapping one for
+another is a one-word change.
+
+```bash
+# Genetic algorithm (default)
+PEGA evolve --fitness ensemble_AMP_class_score -n 32 -l 20 -i 20
+
+# Differential evolution, from mutants of a known peptide
+PEGA evolve -a de --seed-peptide GIGKFLHSAKKFGKAFVGEIMNS -i 30 --seed 0
+
+# Particle swarm, scattering the worst particles when it collapses
+PEGA evolve -a pso --reinit 0.3 --patience 5
+```
+
+Each run writes `best.fasta`, `population.fasta`, `population.tsv` and
+`history.tsv` (one row per iteration) to `--out`.
+
+```python
+from pega.engine import Objective, run_de
+from pega.population import generate_random
+
+objective = Objective(fitness="ensemble_AMP_class_score")
+result = run_de(generate_random(32, length=20), objective, iterations=15)
+print(result.best_sequence, result.best_fitness)
+```
+
+### Which one to use
+
+| | Strength | Cost | Length |
+|---|---|---|---|
+| **GA** | Only one that explores peptide **length** (`--indel-rate`, `cut_and_splice`) | Highest evaluation count | Variable |
+| **DE** | Step size scales with the population's own spread, so nothing to tune; greedy replacement means the population never worsens | Similar to GA | Fixed |
+| **PSO** | Carries velocity, so improvement has direction; cheapest in predictor calls | ~half the GA's evaluations | Fixed |
+
+Measured on a synthetic objective with a known optimum of 1.0 — 24
+individuals, 25 iterations, 8 seeds, starting from a mean best of 0.465:
+
+| | mean best | worst seed | best seed | predictor calls |
+|---|---|---|---|---|
+| GA | 0.815 | 0.683 | 0.933 | 549 |
+| DE | 0.810 | 0.767 | 0.867 | 571 |
+| PSO | 0.763 | 0.667 | 0.933 | 305 |
+
+GA and DE land in the same place; DE is the most consistent (narrowest
+spread across seeds), PSO the cheapest. Of a 600-call budget PSO spends
+305, because argmax decoding is many-to-one and the cache answers the
+rest — see below.
+
+### How PSO and DE represent a peptide
+
+The GA works on strings, because crossover, substitution and indels are
+defined on sequences. PSO and DE are not: both move a candidate by
+*arithmetic*, so they need numbers. PEGA relaxes each peptide to an
+`L × 20` matrix of weights — one row per position, one column per amino
+acid — and reads a row back by its argmax.
+
+The cheaper alternative, one integer per position, is **wrong here**: it
+makes the amino acids ordinal, so moving a position from index 8 to 14
+walks K → L → M → N → P → Q → R as though those residues lay on a line.
+On the relaxed matrix every residue is its own axis, which is what
+"categorical" means. `pega.engine.base.decode_index` implements the
+integer form for comparison; nothing in PEGA uses it.
+
+Two consequences:
+
+- **Fixed length.** A relaxed population is a rectangular array, so PSO
+  and DE search at one length. Run them once per length, or use the GA.
+- **Caching pays for itself.** Decoding by argmax is many-to-one, so a
+  swarm drifting through a region keeps decoding to peptides already
+  scored. `Objective` caches by sequence; `result.cache_hits` counts what
+  that saved.
+
+### Fitness
 
 `pega.population.compute_fitness` sets the value the selection operators
 maximise. It always writes `mean_geometric`, whatever the source, since
@@ -626,6 +701,9 @@ pop = compute_fitness(pop, fitness="ensemble_AMP_class_score")
 
 parents = elitism(pop, n=10)
 ```
+
+`score_sequences(..., fitness=...)` and `Objective(fitness=...)` take the
+same argument, so a run does not have to call `compute_fitness` itself.
 
 A single predictor is the intended mode for now; a weighted or dynamic
 fitness function comes later.
@@ -653,6 +731,7 @@ PEGA/
 │   ├── operators/            # GA crossover, mutation, selection
 │   ├── population/           # GA population management
 │   ├── preprocess/           # FASTA validation
+│   ├── engine/               # GA, PSO and DE over one representation
 │   ├── ensemble.py           # validated ensemble scores
 │   ├── cutoffs.py            # PASS/FAIL cutoffs + column grouping
 │   ├── utils.py              # scoring + screen orchestration

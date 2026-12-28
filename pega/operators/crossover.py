@@ -29,7 +29,7 @@ Koza, J.R. (1992). Genetic Programming. MIT Press.
 from __future__ import annotations
 
 import random
-from typing import Callable
+from collections.abc import Callable
 
 
 # ---------------------------------------------------------------------------
