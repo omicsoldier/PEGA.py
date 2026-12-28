@@ -3,9 +3,19 @@ pega.operators.selection
 ========================
 Genetic algorithm selection operators.
 
-All functions receive a population DataFrame with a ``mean_geometric`` column
-produced by :func:`pega.utils.calculate_scores` and return a DataFrame of
-the selected individuals.
+All functions receive a population DataFrame with a ``mean_geometric``
+column — written by :func:`pega.population.compute_fitness`, not by the
+scoring pipeline itself — and return a DataFrame of the selected
+individuals.
+
+An empty population selects nothing: every operator returns an empty
+frame rather than raising.
+
+``sus`` samples *with* replacement, as stochastic universal sampling is
+defined, so asking it directly for more individuals than the population
+holds returns repeats. The other four cap at the population size. The
+:func:`selection` wrapper caps ``n`` first, so the difference only shows
+when an operator is called directly.
 
 Available methods
 -----------------
@@ -26,6 +36,8 @@ _FITNESS_COL = "mean_geometric"
 
 def proportional(population: pd.DataFrame, n: int) -> pd.DataFrame:
     """Fitness-proportionate (roulette wheel) selection."""
+    if population.empty:
+        return population
     n = min(n, len(population))
     fitness = population[_FITNESS_COL].clip(lower=0)
     total = fitness.sum()
@@ -56,6 +68,8 @@ def tournament(population: pd.DataFrame, n: int, k: int = 3) -> pd.DataFrame:
 
 def rank_based(population: pd.DataFrame, n: int) -> pd.DataFrame:
     """Rank-based selection."""
+    if population.empty:
+        return population
     sorted_pop = population.sort_values(_FITNESS_COL, ascending=False).reset_index(drop=True)
     ranks = np.arange(len(sorted_pop), 0, -1, dtype=float)
     probs = ranks / ranks.sum()

@@ -51,6 +51,7 @@ Porto, W.F. et al. (2012). Computational design of novel cationic antimicrobial
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 
 import numpy as np
 
@@ -149,13 +150,6 @@ _AA_TO_GROUP: dict[str, str] = {
 _CANONICAL: list[str] = sorted(BLOSUM62)
 _CATIONIC:  list[str] = ["K", "R", "H"]
 
-_MATRICES = {
-    "blosum62": BLOSUM62,
-    "pam30":    PAM30,
-    "pam250":   PAM250,
-}
-
-
 # ---------------------------------------------------------------------------
 # Core dispatcher
 # ---------------------------------------------------------------------------
@@ -173,8 +167,11 @@ def mutate(
     sequence : str
         Input amino acid sequence (canonical AAs only).
     mutation_rate : float
-        Fraction of positions eligible for mutation (0 < rate ≤ 1).
-        Exactly ``max(1, floor(len * rate))`` positions are sampled.
+        Sets the *ceiling* on how many positions mutate, not the count:
+        ``max(1, floor(len * rate))`` is the most that can change, and the
+        actual number is drawn uniformly from 1 to that ceiling. So the
+        mean is about half of ``len * rate`` — on a 40-mer, ``rate=0.5``
+        changes 10.3 positions on average, not 20. Must be in (0, 1].
     strategy : str
         One of the strategies listed in the module docstring.
         Default: ``"blosum62"``.
@@ -216,7 +213,7 @@ def mutate(
 # ---------------------------------------------------------------------------
 
 
-def _sub_matrix_greedy(matrix: dict) -> callable:
+def _sub_matrix_greedy(matrix: dict) -> Callable[[str], str]:
     """Return a greedy substitution function for a given matrix."""
     def _sub(aa: str) -> str:
         row = matrix.get(aa, {})
@@ -266,7 +263,7 @@ def _sub_random(aa: str) -> str:
     return random.choice(candidates) if candidates else aa
 
 
-_SUBSTITUTION_STRATEGIES: dict[str, callable] = {
+_SUBSTITUTION_STRATEGIES: dict[str, Callable[[str], str]] = {
     "blosum62":          _sub_matrix_greedy(BLOSUM62),
     "blosum62_weighted": _sub_blosum62_weighted,
     "pam30":             _sub_matrix_greedy(PAM30),

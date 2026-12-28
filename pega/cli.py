@@ -116,19 +116,6 @@ def _suppress_warnings() -> None:
         logging.getLogger(logger_name).setLevel(logging.ERROR)
 
 
-def _fasta_stats(fasta_path: Path) -> dict:
-    """Return basic statistics for a FASTA file."""
-    from Bio import SeqIO
-    records = list(SeqIO.parse(str(fasta_path), "fasta"))
-    lengths = [len(r.seq) for r in records]
-    return {
-        "n": len(records),
-        "min_len": min(lengths) if lengths else 0,
-        "max_len": max(lengths) if lengths else 0,
-        "avg_len": round(sum(lengths) / len(lengths), 1) if lengths else 0,
-    }
-
-
 # ---------------------------------------------------------------------------
 # Subcommand handlers
 # ---------------------------------------------------------------------------
@@ -296,6 +283,114 @@ def cmd_screen(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_evolve(args: argparse.Namespace) -> int:
+    """Design peptides with the GA, PSO or differential evolution."""
+    if args.quiet:
+        _suppress_warnings()
+    if not args.quiet:
+        _print_banner()
+
+    from pega.engine import Objective, run_de, run_ga, run_pso
+    from pega.population import (
+        from_fasta,
+        generate_from_seed,
+        generate_random,
+        to_fasta,
+    )
+
+    # ── Starting population ────────────────────────────────────────────
+    try:
+        if args.seed_fasta:
+            seeds = from_fasta(args.seed_fasta)
+            if not seeds:
+                print(f"Error: no sequences in {args.seed_fasta}", file=sys.stderr)
+                return 1
+            initial = generate_from_seed(
+                seeds, args.population, args.length,
+                mutation_rate=args.mutation_rate,
+            )
+            origin = f"{len(seeds)} seed(s) from {Path(args.seed_fasta).name}"
+        elif args.seed_peptide:
+            initial = generate_from_seed(
+                args.seed_peptide.upper(), args.population, args.length,
+                mutation_rate=args.mutation_rate,
+            )
+            origin = f"seed peptide {args.seed_peptide.upper()}"
+        else:
+            initial = generate_random(args.population, args.length)
+            origin = "random"
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    objective = Objective(
+        fitness=args.fitness,
+        exclude_predictors=args.exclude or None,
+        jobs=args.jobs,
+    )
+
+    if not args.quiet:
+        console.print(f"  Algorithm  : [bold]{args.algorithm.upper()}[/bold]")
+        console.print(f"  Fitness    : {args.fitness or 'geometric mean of all predictors'}")
+        console.print(f"  Population : {len(initial)} × {args.length} aa  ({origin})")
+        console.print(f"  Iterations : {args.iterations}")
+        console.print(f"  Output     : {args.out}/")
+        console.print()
+
+    runners = {
+        "ga": lambda: run_ga(
+            initial, objective, generations=args.iterations,
+            selection_method=args.selection, crossover_method=args.crossover,
+            mutation_strategy=args.mutation, mutation_rate=args.mutation_rate,
+            indel_rate=args.indel_rate, elitism=args.elitism,
+            patience=args.patience, seed=args.seed, verbose=not args.quiet,
+        ),
+        "pso": lambda: run_pso(
+            initial, objective, iterations=args.iterations,
+            reinit_fraction=args.reinit, patience=args.patience,
+            seed=args.seed, verbose=not args.quiet,
+        ),
+        "de": lambda: run_de(
+            initial, objective, iterations=args.iterations,
+            strategy=args.de_strategy, patience=args.patience,
+            seed=args.seed, verbose=not args.quiet,
+        ),
+    }
+
+    try:
+        result = runners[args.algorithm]()
+    except (ValueError, RuntimeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # Rounded on the way out, as the scoring pipeline does: these are
+    # means of 3-to-5-significant-digit predictions, so full float repr is
+    # noise in a file meant to be read or plotted.
+    result.history.round(6).to_csv(out_dir / "history.tsv", sep="\t", index=False)
+    result.population.round(5).to_csv(
+        out_dir / "population.tsv", sep="\t", index=False
+    )
+    to_fasta(result.population, out_dir / "population.fasta")
+    (out_dir / "best.fasta").write_text(
+        f">{args.algorithm}_best fitness={result.best_fitness:.6f}\n"
+        f"{result.best_sequence}\n"
+    )
+
+    console.print(
+        f"\n  [bold green]Best[/bold green] → [bold]{result.best_sequence}[/bold]  "
+        f"fitness [bold]{result.best_fitness:.4f}[/bold]"
+    )
+    console.print(
+        f"  [dim]{result.evaluations} peptides scored, "
+        f"{result.cache_hits} served from cache, "
+        f"{result.seconds:.1f}s[/dim]"
+    )
+    console.print(f"  [dim]Written to {out_dir}/[/dim]")
+    return 0
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
     from pega.preprocess.validator import validate_fasta
     if not args.quiet:
@@ -347,6 +442,8 @@ def _build_parser() -> argparse.ArgumentParser:
             "  PEGA score --fasta sequences.fasta --ensembles AMP_class\n"
             "  PEGA score --fasta sequences.fasta --ensembles AMP_screen ABP_screen --no-individual-scores\n"
             "  PEGA screen --fasta large.fasta --out cribado1/ --chunk 10000\n"
+            "  PEGA evolve --algorithm de --fitness ensemble_AMP_class_score\n"
+            "  PEGA evolve -a pso --seed-peptide GIGKFLHSAKKFGKAFVGEIMNS -i 30\n"
             "  PEGA setup --status\n"
             "  PEGA download-models\n"
         ),
@@ -422,6 +519,78 @@ def _build_parser() -> argparse.ArgumentParser:
                       help="Parallel workers. Default: -1 (75%% of CPU threads).")
     scrp.add_argument("-q", "--quiet", action="store_true", default=False)
 
+    # evolve
+    evp = sub.add_parser(
+        "evolve",
+        help="Design new peptides with the GA, PSO or differential evolution.",
+        description=(
+            "Optimise peptide sequences against a predictor or ensemble "
+            "score. All three algorithms take the same arguments; the "
+            "ones below marked (GA), (PSO) or (DE) apply to that one only."
+        ),
+    )
+    evp.add_argument("--algorithm", "-a", default="ga",
+                     choices=["ga", "pso", "de"],
+                     help="Optimiser to run. Default: ga.")
+    evp.add_argument("--fitness", "-F", metavar="NAME",
+                     help="Predictor name, score column or ensemble column to "
+                          "maximise, e.g. ensemble_AMP_class_score. Default: "
+                          "the geometric mean across every predictor. "
+                          "Liability columns are refused.")
+    evp.add_argument("--population", "-n", type=int, default=32, metavar="N",
+                     help="Individuals per generation (default: 32).")
+    evp.add_argument("--length", "-l", type=int, default=20, metavar="N",
+                     help="Peptide length (default: 20). PSO and DE hold it "
+                          "fixed; the GA can change it with --indel-rate.")
+    evp.add_argument("--iterations", "-i", type=int, default=20, metavar="N",
+                     help="Generations / swarm updates (default: 20). Each "
+                          "one costs a predictor pass over the peptides not "
+                          "already seen.")
+    evp.add_argument("--seed-fasta", metavar="FILE",
+                     help="Start from the sequences in this FASTA.")
+    evp.add_argument("--seed-peptide", metavar="SEQ",
+                     help="Start from mutants of this one peptide.")
+    evp.add_argument("--out", "-o", default="results_PEGA/evolve", metavar="PATH",
+                     help="Output directory (default: results_PEGA/evolve). "
+                          "Holds best.fasta, population.fasta, "
+                          "population.tsv and history.tsv.")
+    evp.add_argument("--exclude", "-x", nargs="+", metavar="NAME",
+                     help="Predictor names to leave out.")
+    evp.add_argument("--patience", type=int, default=None, metavar="N",
+                     help="Stop after N iterations with no improvement.")
+    evp.add_argument("--seed", type=int, default=None, metavar="N",
+                     help="Random seed, for a reproducible run.")
+    evp.add_argument("--jobs", "-j", type=int, default=1, metavar="N",
+                     help="Predictors to run concurrently. Default: 1.")
+    evp.add_argument("--selection", default="tournament",
+                     choices=["tournament", "proportional", "rank", "elitism", "sus"],
+                     help="(GA) Selection operator. Default: tournament.")
+    evp.add_argument("--crossover", default="single_point",
+                     choices=["single_point", "two_point", "uniform", "cut_and_splice"],
+                     help="(GA) Crossover operator. Default: single_point.")
+    evp.add_argument("--mutation", default="blosum62_weighted",
+                     choices=["blosum62", "blosum62_weighted", "pam30", "pam250",
+                              "property", "charge_biased", "random"],
+                     help="(GA) Substitution strategy. Default: "
+                          "blosum62_weighted — the greedy blosum62 is a fixed "
+                          "residue-to-residue map and explores nothing.")
+    evp.add_argument("--mutation-rate", type=float, default=0.1, metavar="R",
+                     help="(GA) Ceiling on the fraction of positions mutated "
+                          "(default: 0.1). Also used when building the "
+                          "starting population from a seed.")
+    evp.add_argument("--indel-rate", type=float, default=0.0, metavar="R",
+                     help="(GA) Probability an offspring gains or loses a "
+                          "residue. Default: 0 (fixed length).")
+    evp.add_argument("--elitism", type=int, default=2, metavar="N",
+                     help="(GA) Individuals carried over untouched (default: 2).")
+    evp.add_argument("--reinit", type=float, default=0.0, metavar="R",
+                     help="(PSO) Fraction of the worst particles to scatter "
+                          "when the swarm collapses. Default: 0.")
+    evp.add_argument("--de-strategy", default="rand/1/bin",
+                     choices=["rand/1/bin", "best/1/bin", "current-to-best/1/bin"],
+                     help="(DE) Mutation strategy. Default: rand/1/bin.")
+    evp.add_argument("-q", "--quiet", action="store_true", default=False)
+
     # validate
     vp = sub.add_parser("validate", help="Validate a FASTA file before scoring.")
     vp.add_argument("--fasta", "-f", required=True, metavar="FILE")
@@ -448,6 +617,7 @@ _HANDLERS = {
     "list":            cmd_list,
     "score":           cmd_score,
     "screen":          cmd_screen,
+    "evolve":          cmd_evolve,
     "validate":        cmd_validate,
     "setup":           cmd_setup,
     "download-models": cmd_download_models,

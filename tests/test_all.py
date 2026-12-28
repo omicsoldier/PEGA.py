@@ -60,12 +60,18 @@ def summary() -> None:
 
 
 
-def main() -> int:
-    """Run the full manual check suite and return a process exit code."""
+def _reset() -> None:
+    """Zero the pass/fail counters before a run."""
     global _section_ok, _section_fail, _total_ok, _total_fail
     _section_ok = _section_fail = 0
     _total_ok = _total_fail = 0
 
+
+def run_offline() -> None:
+    """Sections 1-3: crossover, mutation and selection.
+
+    These need no predictor installed, so they run in any checkout.
+    """
     # ════════════════════════════════════════════════════════════════════════════
     # 1. CROSSOVER
     # ════════════════════════════════════════════════════════════════════════════
@@ -280,6 +286,13 @@ def main() -> int:
     summary()
 
 
+
+def run_with_predictors() -> None:
+    """Sections 4-5: population and the end-to-end pipeline.
+
+    These call the real predictor pipeline and need pega_env.
+    """
+
     # ════════════════════════════════════════════════════════════════════════════
     # 4. POPULATION  (with real predictors)
     # ════════════════════════════════════════════════════════════════════════════
@@ -440,6 +453,26 @@ def main() -> int:
     print(f"  TOTAL RESULTS: {_total_ok} PASS  /  {_total_fail} FAIL")
     print(f"{'═'*65}")
     return 0 if _total_fail == 0 else 1
+
+
+def main() -> int:
+    """Run the full manual check suite and return a process exit code."""
+    _reset()
+    run_offline()
+    run_with_predictors()
+    return 0 if _total_fail == 0 else 1
+
+
+def test_operators() -> None:
+    """Pytest entry point for the checks that need no predictor.
+
+    Split from ``test_all`` so that a checkout without the conda
+    environments still reports on crossover, mutation and selection
+    instead of failing all five sections together.
+    """
+    _reset()
+    run_offline()
+    assert _total_fail == 0, f"{_total_fail} offline checks failed"
 
 
 @pytest.mark.conda_required

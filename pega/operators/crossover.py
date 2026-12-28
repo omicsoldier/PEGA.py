@@ -29,6 +29,7 @@ Koza, J.R. (1992). Genetic Programming. MIT Press.
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 
 
 # ---------------------------------------------------------------------------
@@ -142,7 +143,7 @@ def cut_and_splice(parent1: str, parent2: str) -> tuple[str, str]:
 # Dispatcher
 # ---------------------------------------------------------------------------
 
-_METHODS: dict[str, callable] = {
+_METHODS: dict[str, Callable[[str, str], tuple[str, str]]] = {
     "single_point":   single_point_crossover,
     "two_point":      two_point_crossover,
     "uniform":        uniform_crossover,

@@ -91,9 +91,14 @@ def generate_random(
     if allow_duplicates:
         return [_rand() for _ in range(n)]
 
-    seen: set[str] = set()
+    # A dict, not a set: both de-duplicate, but iterating a set of strings
+    # follows their hashes, and Python randomises string hashing per
+    # process. Returning list(set) therefore gave a different *order* on
+    # every run of the same seed, which is enough to make a seeded GA run
+    # irreproducible — selection, pairing and elitism all read by index.
+    seen: dict[str, None] = {}
     while len(seen) < n:
-        seen.add(_rand())
+        seen[_rand()] = None
     return list(seen)
 
 
@@ -236,6 +241,8 @@ def score_sequences(
     sequences: list[str],
     generation_label: str = "G_0",
     predictor_names: list[str] | None = None,
+    exclude_predictors: list[str] | None = None,
+    fitness: str | None = None,
     jobs: int = 1,
 ) -> pd.DataFrame:
     """Score a list of sequences using the PEGA predictor pipeline.
@@ -252,6 +259,12 @@ def score_sequences(
         Prefix for sequence identifiers (e.g. ``"G_1"``). Default: ``"G_0"``.
     predictor_names : list[str] or None
         Predictors to use. ``None`` uses all available.
+    exclude_predictors : list[str] or None
+        Predictors to leave out, as in ``calculate_scores``.
+    fitness : str or None
+        Which score selection should maximise, passed to
+        :func:`compute_fitness`. ``None`` keeps the geometric mean across
+        every individual predictor column.
     jobs : int
         Parallel workers for scoring. Default: 1.
 
@@ -284,16 +297,23 @@ def score_sequences(
         scored = calculate_scores(
             fasta_path=tmp_path,
             predictor_names=predictor_names,
+            exclude_predictors=exclude_predictors,
             jobs=jobs,
             validate=False,
             _skip_prepare=True,
+            # This returns a DataFrame; it does not write one. Without
+            # this, every call left a timestamped TSV in results_PEGA/ —
+            # one per generation of every GA run.
+            _no_export=True,
         )
     finally:
         os.unlink(tmp_path)
 
     # Add sequence column and compute fitness
     scored["seq_aa"] = scored["seq_name"].map(seq_map)
-    scored = compute_fitness(scored)
+    # Forwarded, not defaulted: without this the fitness argument could
+    # only be applied by calling compute_fitness again afterwards.
+    scored = compute_fitness(scored, fitness=fitness)
 
     # Reorder: identifiers → fitness → verdict → predictor scores → ensembles
     from pega.cutoffs import VERDICT_COLUMN
@@ -404,8 +424,8 @@ def calculate_statistics(df: pd.DataFrame) -> dict[str, float]:
     Returns
     -------
     dict[str, float]
-        Dictionary with ``{column}_{stat}`` keys for mean and min of
-        each numeric column (excluding ``seq_name``).
+        Dictionary with ``{column}_{stat}`` keys for the mean, min, max
+        and std of each numeric column (excluding ``seq_name``).
     """
     stats: dict[str, float] = {}
     numeric = df.select_dtypes(include=np.number).columns.difference(["seq_name"])

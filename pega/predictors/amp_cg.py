@@ -179,7 +179,9 @@ class AMPCGPredictor(BasePredictor):
         import torch
 
         fasta_path = self._validate_fasta(fasta_path)
-        model, tokenizer, device = self._load()
+        # The device is applied inside the model's own forward pass
+        # (see _build_model), so it is not needed here.
+        model, tokenizer, _ = self._load()
 
         with tqdm(desc="Loading sequences", unit=" seqs") as pbar:
             records = [(r.id, str(r.seq)) for r in SeqIO.parse(str(fasta_path), "fasta")]
