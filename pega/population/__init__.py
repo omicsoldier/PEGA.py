@@ -30,8 +30,9 @@ References
 ----------
 Goldberg, D.E. (1989). Genetic Algorithms in Search, Optimization and
   Machine Learning. Addison-Wesley.
-Porto, W.F. et al. (2012). Computational design of antimicrobial peptides.
-  BMC Bioinformatics, 13, S6.
+Porto, W.F. et al. (2018). In silico optimization of a guava antimicrobial
+  peptide enables combinatorial exploration for peptide design.
+  Nat. Commun. 9, 1490. doi:10.1038/s41467-018-03746-3
 """
 
 from __future__ import annotations

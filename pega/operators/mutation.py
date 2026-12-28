@@ -44,8 +44,9 @@ Hancock, R.E.W. et al. (2012). Antibiofilm activity of host defence peptides:
   complexity provides opportunities. Expert Rev. Anti Infect. Ther., 10, 1–4.
 Henikoff, S. & Henikoff, J.G. (1992). Amino acid substitution matrices from
   protein blocks. PNAS, 89(22), 10915–10919.
-Porto, W.F. et al. (2012). Computational design of novel cationic antimicrobial
-  peptides using BLOSUM-based mutation. BMC Bioinformatics, 13, S6.
+Porto, W.F. et al. (2018). In silico optimization of a guava antimicrobial
+  peptide enables combinatorial exploration for peptide design.
+  Nat. Commun. 9, 1490. doi:10.1038/s41467-018-03746-3
 """
 
 from __future__ import annotations
