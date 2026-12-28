@@ -178,19 +178,3 @@ def compute_verdict(df: pd.DataFrame) -> pd.Series:
         passing &= values < LIABILITY_CUTOFFS[col]
 
     return pd.Series(np.where(passing, PASS, FAIL), index=df.index)
-
-
-def add_verdict(df: pd.DataFrame) -> pd.DataFrame:
-    """Return ``df`` with the verdict column added and columns grouped."""
-    df = df.copy()
-    df[VERDICT_COLUMN] = compute_verdict(df)
-    return df[order_columns(df)]
-
-
-def describe_cutoffs() -> str:
-    """Return a human-readable summary of the rules, one line each."""
-    lines = [f"any activity or ensemble score >= {ACTIVITY_CUTOFF}"]
-    for group, cols in LIABILITY_GROUPS.items():
-        for col, ceiling in cols.items():
-            lines.append(f"{col} < {ceiling}  ({group})")
-    return "\n".join(lines)

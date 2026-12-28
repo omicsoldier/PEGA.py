@@ -116,19 +116,6 @@ def _suppress_warnings() -> None:
         logging.getLogger(logger_name).setLevel(logging.ERROR)
 
 
-def _fasta_stats(fasta_path: Path) -> dict:
-    """Return basic statistics for a FASTA file."""
-    from Bio import SeqIO
-    records = list(SeqIO.parse(str(fasta_path), "fasta"))
-    lengths = [len(r.seq) for r in records]
-    return {
-        "n": len(records),
-        "min_len": min(lengths) if lengths else 0,
-        "max_len": max(lengths) if lengths else 0,
-        "avg_len": round(sum(lengths) / len(lengths), 1) if lengths else 0,
-    }
-
-
 # ---------------------------------------------------------------------------
 # Subcommand handlers
 # ---------------------------------------------------------------------------

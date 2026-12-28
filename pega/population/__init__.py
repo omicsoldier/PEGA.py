@@ -236,6 +236,8 @@ def score_sequences(
     sequences: list[str],
     generation_label: str = "G_0",
     predictor_names: list[str] | None = None,
+    exclude_predictors: list[str] | None = None,
+    fitness: str | None = None,
     jobs: int = 1,
 ) -> pd.DataFrame:
     """Score a list of sequences using the PEGA predictor pipeline.
@@ -252,6 +254,12 @@ def score_sequences(
         Prefix for sequence identifiers (e.g. ``"G_1"``). Default: ``"G_0"``.
     predictor_names : list[str] or None
         Predictors to use. ``None`` uses all available.
+    exclude_predictors : list[str] or None
+        Predictors to leave out, as in ``calculate_scores``.
+    fitness : str or None
+        Which score selection should maximise, passed to
+        :func:`compute_fitness`. ``None`` keeps the geometric mean across
+        every individual predictor column.
     jobs : int
         Parallel workers for scoring. Default: 1.
 
@@ -284,6 +292,7 @@ def score_sequences(
         scored = calculate_scores(
             fasta_path=tmp_path,
             predictor_names=predictor_names,
+            exclude_predictors=exclude_predictors,
             jobs=jobs,
             validate=False,
             _skip_prepare=True,
@@ -293,7 +302,9 @@ def score_sequences(
 
     # Add sequence column and compute fitness
     scored["seq_aa"] = scored["seq_name"].map(seq_map)
-    scored = compute_fitness(scored)
+    # Forwarded, not defaulted: without this the fitness argument could
+    # only be applied by calling compute_fitness again afterwards.
+    scored = compute_fitness(scored, fitness=fitness)
 
     # Reorder: identifiers → fitness → verdict → predictor scores → ensembles
     from pega.cutoffs import VERDICT_COLUMN
@@ -404,8 +415,8 @@ def calculate_statistics(df: pd.DataFrame) -> dict[str, float]:
     Returns
     -------
     dict[str, float]
-        Dictionary with ``{column}_{stat}`` keys for mean and min of
-        each numeric column (excluding ``seq_name``).
+        Dictionary with ``{column}_{stat}`` keys for the mean, min, max
+        and std of each numeric column (excluding ``seq_name``).
     """
     stats: dict[str, float] = {}
     numeric = df.select_dtypes(include=np.number).columns.difference(["seq_name"])
