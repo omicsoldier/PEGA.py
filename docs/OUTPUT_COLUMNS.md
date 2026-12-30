@@ -87,7 +87,7 @@ Probabilities in [0, 1]; `>= 0.5` counts as active.
 | 19 | antibp3_gv | `AntiBP3_GV_score` |
 | 20 | ampidentifier | `AMPidentifier_score` |
 | 21 | ampidentifier_svm | `AMPidentifier_SVM_score` |
-| 22 | iampcn | `iAMPCN_antifungal_score` |
+| 22 | iampcn | `iAMPCN_antibacterial_score` |
 | 24 | ampidentifier_rf | `AMPidentifier_RF_score` |
 | 25 | ampidentifier_gb | `AMPidentifier_GB_score` |
 | 26 | ampidentifier_xgb | `AMPidentifier_XGB_score` |
@@ -109,14 +109,30 @@ leave the three boosted trees out of one.
 
 **iAMPCN emits one column per head.** These run by default:
 
-- `iAMPCN_antifungal_score`
-- `iAMPCN_antiviral_score`
-- `iAMPCN_antibiofilm_score`
-- `iAMPCN_anticandida_score`
+- `iAMPCN_antibacterial_score`
+- `iAMPCN_antigram_positive_score`
+- `iAMPCN_antigram_negative_score`
 - `iAMPCN_antimrsa_score`
+- `iAMPCN_antitb_score`
+- `iAMPCN_antifungal_score`
+- `iAMPCN_anticandida_score`
+- `iAMPCN_antiviral_score`
+- `iAMPCN_antihiv_score`
 - `iAMPCN_antiparasitic_score`
+- `iAMPCN_antimalarial_score`
+- `iAMPCN_antiplasmodial_score`
+- `iAMPCN_antiprotozoal_score`
+- `iAMPCN_antibiofilm_score`
+- `iAMPCN_anticancer_score`
+- `iAMPCN_chemotactic_score`
+- `iAMPCN_anurandefense_score`
+- `iAMPCN_insecticidal_score`
+- `iAMPCN_endotoxin_score`
+- `iampcn_hemolytic_score`
+- `iampcn_cytotoxic_score`
+- `iampcn_anti_mammalian_cells_score`
 
-The other 16 are reachable through
+The other 0 are reachable through
 `PEGA_IAMPCN_HEADS`. Three of those are liabilities rather than
 activities, and are named and grouped as such:
 
@@ -217,10 +233,10 @@ and 0.5 otherwise. They live in one place, `pega/cutoffs.py`.
 ## 8. How many columns in total
 
 With everything installed and the defaults: **2 identifiers + 1
-verdict + 35 predictor columns + 10 ensembles
-= 48**.
+verdict + 51 predictor columns + 10 ensembles
+= 64**.
 
-The 35 break down as 24 one-column predictors, Macrel's 2
-(activity + haemolysis), iAMPCN's 6 default heads,
+The 51 break down as 24 one-column predictors, Macrel's 2
+(activity + haemolysis), iAMPCN's 22 default heads,
 and ANIA's 3 species.
 

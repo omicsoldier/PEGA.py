@@ -447,17 +447,16 @@ def test_iampcn_exposes_all_22_heads():
         assert directory  # every key maps to a real directory name
 
 
-def test_iampcn_default_heads_are_known_and_fill_gaps():
-    """The six defaults exist, and deliberately exclude the covered ground."""
-    assert set(DEFAULT_HEADS) <= set(HEADS)
-    assert len(DEFAULT_HEADS) == len(set(DEFAULT_HEADS))
-    # AntiBP3 covers the Gram classes far faster; HemoPI2, ToxinPred3 and
-    # ToxiPep cover the liabilities. Running them here would duplicate a
-    # column at 0.34 s per sequence per head.
-    for covered in ("antigram_positive", "antigram_negative", "antibacterial",
-                    "hemolytic", "cytotoxic", "anti_mammalian_cells"):
-        assert covered in HEADS
-        assert covered not in DEFAULT_HEADS
+def test_iampcn_runs_every_head_by_default():
+    """All 22, none pruned on control peptides.
+
+    Which heads earn their place is a question for a curated benchmark,
+    so nothing here is dropped because of how it scored magainin 2 or
+    poly-glycine. Pruning happens through PEGA_IAMPCN_HEADS once there
+    are results to prune on.
+    """
+    assert set(DEFAULT_HEADS) == set(HEADS)
+    assert len(DEFAULT_HEADS) == len(set(DEFAULT_HEADS)) == 22
 
 
 def test_iampcn_column_case_follows_the_panel_convention():
@@ -510,12 +509,22 @@ def test_iampcn_liability_heads_are_vetoes_not_activity():
         assert activity_columns(frame) == []
 
 
-def test_iampcn_default_heads_are_activity_columns():
+def test_iampcn_default_heads_split_by_role():
+    """Every default head is either an activity column or a veto.
+
+    With all 22 running, three of them are liabilities. None may fall
+    between the two: a head that is neither would be reported but never
+    read.
+    """
     for head in DEFAULT_HEADS:
         column = head_column(head)
-        assert column not in LIABILITY_COLUMNS
         frame = pd.DataFrame(columns=["seq_name", column])
-        assert activity_columns(frame) == [column]
+        if head in LIABILITY_HEADS:
+            assert column in LIABILITY_COLUMNS
+            assert activity_columns(frame) == []
+        else:
+            assert column not in LIABILITY_COLUMNS
+            assert activity_columns(frame) == [column]
 
 
 def test_iampcn_head_set_follows_the_environment(monkeypatch):

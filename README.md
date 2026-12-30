@@ -520,20 +520,24 @@ bash setup_environments.sh iampcn
 ```
 
 This is the only predictor in the panel that answers *which* organisms a
-peptide acts on. PEGA runs six of its 22 heads by default — **antifungal,
-antiviral, antibiofilm, anticandida, anti-MRSA and antiparasitic** — the
-six that no other column covers. Each becomes its own
-`iAMPCN_<head>_score` column. Change the set with `PEGA_IAMPCN_HEADS`:
+peptide acts on. **All 22 of its heads run by default**, each becoming its own
+`iAMPCN_<head>_score` column (19 activity, 3 liability). Narrow the set
+with `PEGA_IAMPCN_HEADS` once a curated benchmark gives you grounds to
+prune:
 
 ```bash
 export PEGA_IAMPCN_HEADS="antifungal,antiviral,anticancer"
 ```
 
-> **This is an elite re-scoring pass, not a screening predictor.** Each
-> head is ten checkpoints averaged, measured at **0.34 s per sequence per
-> head** — so the six defaults cost ~2 s per sequence and all 22 cost
-> ~7.8 s, roughly 40× AlgPred3. Run the sweep with
-> `PEGA screen --exclude iampcn`, then `PEGA score` the survivors.
+> **This is an elite re-scoring pass, not a screening predictor.** All 22
+> heads run by default — which of them earn their place is a question for
+> a curated benchmark, not for a handful of control peptides. The cost
+> has two parts: **~53 s fixed per invocation** (loading 220 checkpoints,
+> independent of batch size) plus **~7.6 s per sequence**. Three peptides
+> take ~67 s, of which the loading is 95%; a hundred take ~13 minutes.
+> Run the sweep with `PEGA screen --exclude iampcn`, then `PEGA score`
+> the survivors — and give it the whole shortlist in one call, since the
+> 53 s is paid once per invocation.
 >
 > **PEGA uses only the second stage, not iAMPCN's AMP/non-AMP call.** The
 > first stage is another general AMP classifier, of which the panel
