@@ -54,8 +54,13 @@ saved automatically as TSV files. It supports datasets from a few sequences up t
 | 14 | AlgPred2 | **Allergenicity**, not activity | `tox_env` |
 | 15 | HemoPI2 (ESM2) | ESM2-t6 — **haemolysis**, not activity | `hemo_env` |
 | 16 | AlgPred3 | Extra Trees on peptides — **allergenicity**, not activity | `pega_env` |
+| 17 | AntiBP3 (Gram+) | Random Forest — antibacterial, **Gram-positive** | `tox_env` |
+| 18 | AntiBP3 (Gram−) | Extra Trees — antibacterial, **Gram-negative** | `tox_env` |
+| 19 | AntiBP3 (Gram-var) | SVC — antibacterial, **Gram-variable** | `tox_env` |
 
-Predictors 1–10 score antimicrobial activity. Predictors 11–16 score
+Predictors 1–10 score antimicrobial activity in general; 17–19 score it
+**per Gram class**, which is the axis the ensembles cannot reach since
+they are built from general AMP predictors. Predictors 11–16 score
 different endpoints — liabilities rather than activity — and are
 described under [Output](#liability-columns).
 
@@ -112,7 +117,7 @@ out-of-fold, not the in-sample figure.
 
 ### What gets installed
 
-PEGA runs 16 predictors across 6 conda environments. Each external tool
+PEGA runs 19 predictors across 6 conda environments. Each external tool
 is pinned in its own environment because their dependencies genuinely
 conflict — the notes under each step explain why.
 
@@ -122,11 +127,11 @@ conflict — the notes under each step explain why.
 | `macrel_env` | 6 (Macrel + its haemolysis score) | bioconda package, pinned sklearn/numpy/scipy |
 | `amplify_env` | 7, 8 (AMPlify balanced/imbalanced) | Needs Python 3.6 |
 | `hemo_env` | 11, 15 (HemoPI2 RF and ESM2) | Pins `scikit-learn==1.3.1` |
-| `tox_env` | 12, 14 (ToxinPred3, AlgPred2) | Pins `scikit-learn==1.0.2` + `numpy==1.22.4` |
+| `tox_env` | 12, 14, 17–19 (ToxinPred3, AlgPred2, AntiBP3 ×3) | Pins `scikit-learn==1.0.2` + `numpy==1.22.4` |
 | `toxipep_env` | 13 (ToxiPep) | Pins `numpy<2` for rdkit; the tool itself is cloned, not installed |
 
-Predictors 1–10 score antimicrobial **activity**. Predictors 11–16 score
-**liabilities** — haemolysis, toxicity, allergenicity — where a higher
+Predictors 1–10 and 17–19 score antimicrobial **activity**. Predictors
+11–16 score **liabilities** — haemolysis, toxicity, allergenicity — where a higher
 score is worse. See [Liability columns](#liability-columns).
 
 Everything runs on CPU. No root or sudo is needed at any point.
@@ -318,6 +323,47 @@ conda env create -f envs/tox_env.yml
 > Expected: melittin ≈ 0.82, polyG ≈ 0.17. Note `-m 1`: ToxinPred3
 > defaults to `-m 2`, the MERCI hybrid, which scores melittin 0.32 and
 > calls bee venom non-toxic.
+
+**AntiBP3** (predictors 17–19, antibacterial activity by Gram stain):
+```bash
+conda env create -f envs/tox_env.yml   # already includes it
+```
+
+> Three activity scores rather than one — Gram-positive, Gram-negative
+> and Gram-variable. Every other activity predictor here answers "is this
+> an AMP"; these say *against what*, which the ensembles cannot, since
+> they are built from general AMP predictors.
+>
+> It needs **no environment of its own**: its three pickles are stamped
+> `_sklearn_version = 1.0.2`, exactly what `tox_env` already pins.
+> Verified end to end under that environment's real pins —
+> scikit-learn 1.0.2, numpy 1.22.4, pandas 1.4.4 — with scores identical
+> to a run under numpy 1.26. Weights ship inside the 38.8 MB wheel, so
+> there is nothing to download at run time.
+>
+> `scikit-learn` is an **undeclared dependency**: the wheel names only
+> numpy, pandas and argparse while unpickling scikit-learn estimators.
+> `envs/tox_env.yml` pins it explicitly.
+>
+> PEGA runs the **pure machine-learning job** (`-j 1`) and skips the
+> BLAST and MERCI motif modes, on the authors' own finding that
+> "combining ML-based models with blast and motif approaches does not
+> outperform individual ML-based models" — the same reason the
+> equivalent hybrids in ToxinPred3 and AlgPred2 are skipped. They would
+> also cost a BLAST run and a Perl process per sequence.
+>
+> **Two caveats worth knowing before weighting these columns.** The three
+> scores are **not interchangeable**: cross-prediction degrades, with the
+> Gram-negative model falling from AUC 0.98 on its own class to 0.85 on
+> Gram-positive. And the **Gram-positive score is the weakest** — on the
+> three peptides used to verify this integration, magainin 2, a
+> broad-spectrum frog AMP, scored 0.43 against AntiBP3's own 0.5 cutoff,
+> while cecropin B scored 0.63 and poly-Gly 0.36.
+>
+> Reported AUC on the authors' independent dataset: 0.93 (Gram+), 0.98
+> (Gram−), 0.94 (Gram-variable). Per-class cutoffs are 0.5, 0.45 and
+> 0.51. Bajiya N. et al. (2024), *Antibiotics* 13(2):168,
+> [doi:10.3390/antibiotics13020168](https://doi.org/10.3390/antibiotics13020168).
 
 **ToxiPep** (predictor 13, toxicity):
 ```bash
