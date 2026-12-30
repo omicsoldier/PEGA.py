@@ -710,6 +710,9 @@ the peptide however active it looks.
 > are added. Use `--weights`, or exclude the predictors you do not trust,
 > when you need something stricter.
 
+See **[`docs/OUTPUT_COLUMNS.md`](docs/OUTPUT_COLUMNS.md)** for every column
+PEGA can emit, what its numbers mean, and a worked example on real peptides.
+
 **A column that is not there is a test that never ran** — the predictor
 is not installed, or you left it out with `--exclude` — so it is skipped
 rather than failed. Running without HemoPI2 does not fail every peptide
