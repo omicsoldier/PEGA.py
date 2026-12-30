@@ -14,6 +14,7 @@
 #   bash setup_environments.sh toxipep    # create only toxipep_env
 #   bash setup_environments.sh ampid      # create only ampid_env
 #   bash setup_environments.sh iampcn     # create only iampcn_env (clones 1.3 GB)
+#   bash setup_environments.sh ania       # create only ania_env (R + PyTorch)
 #   bash setup_environments.sh --status   # show environment status
 #
 # After running this script, activate the main environment and install PEGA:
@@ -55,7 +56,7 @@ show_status() {
     echo "PEGA environment status"
     echo "────────────────────────────────────────"
     for name in pega_env macrel_env amplify_env hemo_env tox_env toxipep_env \
-                ampid_env iampcn_env; do
+                ampid_env iampcn_env ania_env; do
         if env_exists "$name"; then
             ok "$name  [exists]"
         else
@@ -399,12 +400,61 @@ create_iampcn_env() {
     fi
 }
 
+# ---------------------------------------------------------------------------
+# ania_env
+# ---------------------------------------------------------------------------
+create_ania_env() {
+    echo ""
+    echo "── ania_env ──────────────────────────────"
+    if env_exists "ania_env"; then
+        ok "ania_env already exists — skipping."
+    else
+        info "Creating ania_env from envs/ania_env.yml (carries R as well as PyTorch) ..."
+        conda env create -f "${ENVS_DIR}/ania_env.yml"
+        ok "ania_env created."
+    fi
+
+    # --recurse-submodules is required: ANIA vendors iFeature and its own
+    # logging toolkit as submodules, and src/ imports from them.
+    local an_dir="${SCRIPT_DIR}/third_party/ANIA"
+    if [ -f "${an_dir}/src/inference/ania_predictor.py" ] \
+       && [ -f "${an_dir}/weights/ANIA_SA.pt" ]; then
+        ok "ANIA already cloned at third_party/ANIA — skipping."
+    else
+        info "Cloning ANIA into third_party/ANIA ..."
+        mkdir -p "${SCRIPT_DIR}/third_party"
+        rm -rf "${an_dir}"
+        if git clone --depth 1 --recurse-submodules \
+                https://github.com/SilverGojo4/ANIA "${an_dir}"; then
+            ok "ANIA cloned (weights are only 1.1 MB each)."
+        else
+            fail "Could not clone ANIA — the predictor will report itself unavailable."
+        fi
+    fi
+
+    for code in SA EC PA; do
+        if [ ! -f "${an_dir}/weights/ANIA_${code}.pt" ]; then
+            fail "ANIA clone is missing weights/ANIA_${code}.pt."
+        fi
+    done
+
+    # Both halves are checked, because rpy2 imports cleanly with no R
+    # present and only fails later, at initr().
+    if conda run -n ania_env python -c \
+        "import os, sys, torch; os.environ.setdefault('R_HOME', os.path.join(sys.prefix, 'lib', 'R')); from rpy2.robjects.packages import importr; importr('kaos')" \
+        &>/dev/null; then
+        ok "ania_env ready — PyTorch and R/kaos both load (predictor 23)."
+    else
+        fail "ania_env created but PyTorch or R/kaos failed to load — check the environment."
+    fi
+}
+
 TARGET="${1:-all}"
 
 case "$TARGET" in
     --status)   show_status ;;
     all)        create_pega_env; create_macrel_env; create_amplify_env; create_hemo_env; create_tox_env; create_toxipep_env; \
-                create_ampid_env; create_iampcn_env ;;
+                create_ampid_env; create_iampcn_env; create_ania_env ;;
     pega)       create_pega_env ;;
     macrel)     create_macrel_env ;;
     amplify)    create_amplify_env ;;
@@ -413,9 +463,10 @@ case "$TARGET" in
     toxipep)    create_toxipep_env ;;
     ampid)      create_ampid_env ;;
     iampcn)     create_iampcn_env ;;
+    ania)       create_ania_env ;;
     *)
         echo "Unknown argument: $TARGET"
-        echo "Usage: bash setup_environments.sh [all|pega|macrel|amplify|hemo|tox|toxipep|ampid|iampcn|--status]"
+        echo "Usage: bash setup_environments.sh [all|pega|macrel|amplify|hemo|tox|toxipep|ampid|iampcn|ania|--status]"
         exit 1
         ;;
 esac

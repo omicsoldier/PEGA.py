@@ -60,6 +60,7 @@ saved automatically as TSV files. It supports datasets from a few sequences up t
 | 20 | AMPidentifier (voting) | Soft-voting ensemble over 22 descriptors | `ampid_env` |
 | 21 | AMPidentifier (SVM) | RBF SVM over 22 descriptors | `ampid_env` |
 | 22 | iAMPCN | CNN — activity **per target class**, six heads | `iampcn_env` |
+| 23 | ANIA | Inception-attention — predicted **MIC per species**, three columns | `ania_env` |
 
 Predictors 1–10, 20 and 21 score antimicrobial activity in general; 17–19 score it
 **per Gram class**, which is the axis the ensembles cannot reach since
@@ -120,7 +121,7 @@ out-of-fold, not the in-sample figure.
 
 ### What gets installed
 
-PEGA runs 22 predictors across 8 conda environments. Each external tool
+PEGA runs 23 predictors across 9 conda environments. Each external tool
 is pinned in its own environment because their dependencies genuinely
 conflict — the notes under each step explain why.
 
@@ -134,9 +135,11 @@ conflict — the notes under each step explain why.
 | `toxipep_env` | 13 (ToxiPep) | Pins `numpy<2` for rdkit; the tool itself is cloned, not installed |
 | `ampid_env` | 20, 21 (AMPidentifier ×2) | Its pickles need `scikit-learn==1.8.0`, which requires Python ≥ 3.11 |
 | `iampcn_env` | 22 (iAMPCN) | CPU-only PyTorch; the 1.3 GB of weights are cloned, not installed |
+| `ania_env` | 23 (ANIA) | Carries **R** as well as PyTorch — the CGR encoding is an R package |
 
-Predictors 1–10 and 17–22 score antimicrobial **activity**. Predictors
-11–16 score **liabilities** — haemolysis, toxicity, allergenicity — where a higher
+Predictors 1–10 and 17–22 score antimicrobial **activity**. Predictor 23
+reports a predicted **potency** and stands apart from both — see below.
+Predictors 11–16 score **liabilities** — haemolysis, toxicity, allergenicity — where a higher
 score is worse. See [Liability columns](#liability-columns).
 
 Everything runs on CPU. No root or sudo is needed at any point.
@@ -418,6 +421,85 @@ conda env create -f envs/ampid_env.yml
 > `ampidentifier_svm` inside an optimisation run, and treat `voting` as
 > a screening column for natural sequences. Same failure mode as
 > HemoPI2's ESM2 model.
+
+**ANIA** (predictor 23, predicted MIC per species):
+```bash
+bash setup_environments.sh ania
+```
+
+Three columns — `ANIA_SA_logMIC`, `ANIA_EC_logMIC`, `ANIA_PA_logMIC` —
+for *Staphylococcus aureus*, *Escherichia coli* and *Pseudomonas
+aeruginosa*.
+
+> **This predictor is deliberately kept apart from the rest of the
+> panel, and the column names say so.** Everything else in PEGA reports a
+> probability in [0, 1] where *higher is better*. ANIA reports a **log
+> MIC**: a physical concentration, unbounded, where *lower is better*. A
+> 0.5 from AMPidentifier means "probably an AMP"; a 0.5 from ANIA means
+> "about 3.2 µM". So these columns are **not** named `*_score` — that
+> suffix is what `activity_columns()` matches on, so the separation is
+> enforced by the name rather than by a special case — they are not
+> liabilities either, they sit in their own group between the ensembles
+> and the liabilities, and they take **no part in the PASS/FAIL
+> verdict**. Verified: poly-glycine still passes on an activity score
+> while ANIA puts it at 548 µM.
+>
+> **The values are passed through untransformed** — no rescaling to
+> [0, 1], no sign flip. Any monotone map onto [0, 1] needs two endpoint
+> concentrations the paper does not supply, so it would be a convention
+> invented here and baked silently into the output. The raw number is the
+> one you can check against a published MIC.
+>
+> **What the numbers mean.** The authors' column is `Predicted Log MIC
+> Value` and neither the code nor the README states the base or the unit.
+> Measured here against known peptides it is **log10 of MIC in µM**:
+>
+> | peptide | *S. aureus* | *E. coli* | *P. aeruginosa* |
+> |---|---|---|---|
+> | melittin | 0.211 | 0.516 | **−0.417** |
+> | LL-37 | 0.196 | 0.292 | **−0.439** |
+> | cecropin B | 0.572 | 0.084 | 0.535 |
+> | magainin 2 | 0.531 | 0.368 | 0.072 |
+> | insulin B chain | 1.596 | 1.789 | 0.549 |
+> | poly-Gly | **2.739** | 2.261 | 2.232 |
+>
+> Read as 10^x µM: melittin 0.38 µM and LL-37 0.36 µM against *P.
+> aeruginosa* (both genuinely sub-micromolar), cecropin B 1.2 µM,
+> magainin 2 3.4 µM, insulin B chain 61 µM, poly-glycine 548 µM. The
+> ordering is right end to end, which is the evidence for the base and
+> the unit — an inference from these measurements, not a statement from
+> the paper.
+>
+> **Accuracy.** PCC 0.75–0.79, MSE 0.23–0.26 on the log10 scale — a
+> typical error of about half a log unit, i.e. a factor of ~3 in
+> concentration. Treat one value as an order-of-magnitude estimate and
+> prefer the ranking over the absolute level. Benchmarked better than
+> ESKAPEE-Pred, AMPActiPred and esAMPMIC.
+>
+> **The environment carries R as well as PyTorch**, because the input is
+> a Chaos Game Representation computed by the R package `kaos` through
+> `rpy2`, with no Python implementation in the repository. Two notes:
+> `rpy2` cannot find R inside a conda environment by itself (it raises
+> `Unable to determine R_HOME`), which the runner handles; and `r-kaos`
+> is on conda-forge, so the `install.packages("kaos")` step their README
+> prescribes is not needed.
+>
+> PEGA uses **one** environment where ANIA ships three. Its
+> `envs/ANIA_*.yml` files are `conda env export` dumps of 300+ pinned
+> packages each, carrying `r-essentials`, the whole tidyverse and
+> JupyterLab — none of which the encoding or the inference touches — and
+> they draw on Anaconda's commercial `defaults` channel. Verified that
+> torch, `rpy2` and `kaos` coexist in one environment with identical
+> predictions.
+>
+> Its checkpoints were saved under torch 2.4, when `torch.load`
+> defaulted to `weights_only=False`, and they store a `TorchVersion`
+> object — so on torch ≥ 2.6 they fail to load. The runner allowlists
+> that one class rather than pinning torch down or disabling the check.
+>
+> Clone with `--recurse-submodules`: ANIA vendors iFeature and its own
+> logging toolkit as submodules. The three checkpoints are **1.1 MB
+> each**, so this clone is small.
 
 **iAMPCN** (predictor 22, activity per target class):
 ```bash
@@ -944,7 +1026,8 @@ PEGA/
 │   ├── tox_env.yml           # ToxinPred3 + AlgPred2
 │   ├── toxipep_env.yml       # ToxiPep
 │   ├── ampid_env.yml         # AMPidentifier (Python 3.11 + sklearn 1.8)
-│   └── iampcn_env.yml        # iAMPCN (Python 3.11 + CPU PyTorch)
+│   ├── iampcn_env.yml        # iAMPCN (Python 3.11 + CPU PyTorch)
+│   └── ania_env.yml          # ANIA (CPU PyTorch + R/kaos)
 ├── pega/
 │   ├── predictors/           # one module per predictor
 │   ├── operators/            # GA crossover, mutation, selection

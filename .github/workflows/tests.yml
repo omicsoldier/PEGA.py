@@ -61,7 +61,7 @@ jobs:
         run: |
           python -c "
           from pega.registry import registry
-          expected = 22
+          expected = 23
           found = registry.list_all()
           print(f'{len(found)} predictors discovered')
           assert len(found) == expected, \

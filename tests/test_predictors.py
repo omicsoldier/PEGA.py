@@ -18,12 +18,19 @@ import os
 import pandas as pd
 import pytest
 
-from pega.cutoffs import LIABILITY_COLUMNS, activity_columns, order_columns
+from pega.cutoffs import (
+    LIABILITY_COLUMNS,
+    activity_columns,
+    compute_verdict,
+    order_columns,
+    potency_columns,
+)
 from pega.predictors.ampidentifier import (
     MODELS,
     AMPidentifierPredictor,
     AMPidentifierSVMPredictor,
 )
+from pega.predictors.ania import DEFAULT_SPECIES, ANIAPredictor
 from pega.predictors.antibp3 import (
     AntiBP3GramNegativePredictor,
     AntiBP3GramPositivePredictor,
@@ -38,6 +45,7 @@ from pega.predictors.iampcn import (
     selected_heads,
 )
 from pega.registry import registry
+from pega.runners.ania import RESOLUTION, SPECIES
 from pega.runners.iampcn import HEADS
 
 ANTIBP3 = [
@@ -617,3 +625,187 @@ def test_iampcn_passes_only_the_selected_heads(monkeypatch, fake_iampcn,
     assert "iampcn_env" in cmd
     # The authors' driver is not what PEGA runs; it reports Yes/No only.
     assert not any("predict.py" in str(part) for part in cmd)
+
+
+# ---------------------------------------------------------------------------
+# ANIA
+# ---------------------------------------------------------------------------
+
+
+def test_ania_is_registered():
+    assert ANIAPredictor.name == "ania"
+    assert ANIAPredictor.predictor_id == 23
+    assert registry.get("ania") is ANIAPredictor
+    assert registry.get(23) is ANIAPredictor
+
+
+def test_ania_has_one_column_per_species():
+    assert DEFAULT_SPECIES == ("SA", "EC", "PA")
+    assert ANIAPredictor.score_columns() == [
+        "ANIA_SA_logMIC", "ANIA_EC_logMIC", "ANIA_PA_logMIC",
+    ]
+    assert ANIAPredictor.score_column() == "ANIA_SA_logMIC"
+    assert set(SPECIES) == set(DEFAULT_SPECIES)
+
+
+def test_ania_columns_are_not_scores():
+    """The suffix is what keeps a log MIC out of the activity vote.
+
+    Every *_score column in the panel is a probability in [0, 1] where
+    higher is better. A log MIC is a concentration, unbounded, where
+    lower is better — so it must not be named like one, and must not be
+    picked up as activity or as a liability.
+    """
+    frame = pd.DataFrame(columns=["seq_name", *ANIAPredictor.score_columns()])
+    assert activity_columns(frame) == []
+    for column in ANIAPredictor.score_columns():
+        assert not column.endswith("_score")
+        assert column not in LIABILITY_COLUMNS
+    assert potency_columns(frame) == ANIAPredictor.score_columns()
+
+
+def test_ania_takes_no_part_in_the_verdict():
+    """A µM value cannot join a vote taken on [0, 1] probabilities.
+
+    poly-Gly at 548 µM is inactive by any reading, but the verdict must
+    still be decided by the activity scores alone.
+    """
+    frame = pd.DataFrame({
+        "seq_name": ["active", "inactive"],
+        "Macrel_score": [0.9, 0.9],
+        "ANIA_SA_logMIC": [0.2, 2.74],
+        "ANIA_EC_logMIC": [0.3, 2.26],
+        "ANIA_PA_logMIC": [-0.4, 2.23],
+    })
+    verdicts = compute_verdict(frame)
+    # Identical activity, wildly different potency, same verdict.
+    assert list(verdicts) == ["PASS", "PASS"]
+
+
+def test_ania_columns_sit_between_ensembles_and_liabilities():
+    frame = pd.DataFrame(columns=[
+        "seq_name", "verdict", "Macrel_score", "ensemble_01",
+        "ANIA_SA_logMIC", "ANIA_EC_logMIC", "ANIA_PA_logMIC",
+        "hemopi2_score", "toxinpred3_score",
+    ])
+    order = order_columns(frame)
+    assert order.index("ANIA_SA_logMIC") > order.index("ensemble_01")
+    assert order.index("ANIA_PA_logMIC") < order.index("hemopi2_score")
+    # The three stay contiguous rather than being interleaved.
+    positions = [order.index(c) for c in ANIAPredictor.score_columns()]
+    assert positions == list(range(positions[0], positions[0] + 3))
+
+
+def test_ania_reports_a_missing_checkout(monkeypatch, tmp_path):
+    monkeypatch.setenv("PEGA_ANIA_DIR", str(tmp_path / "nowhere"))
+    fasta = tmp_path / "in.fasta"
+    fasta.write_text(">a\nGIGK\n")
+    with pytest.raises(RuntimeError, match="recurse-submodules"):
+        ANIAPredictor().score(fasta)
+
+
+def test_ania_rejects_a_checkout_missing_a_checkpoint(monkeypatch, tmp_path):
+    """All three weights must be there, not just the first."""
+    checkout = tmp_path / "ANIA"
+    (checkout / "src" / "inference").mkdir(parents=True)
+    (checkout / "weights").mkdir()
+    (checkout / "src" / "inference" / "fasta_encoder.py").write_text("\n")
+    (checkout / "src" / "inference" / "ania_predictor.py").write_text("\n")
+    # Two of three: PA is absent.
+    (checkout / "weights" / "ANIA_SA.pt").write_bytes(b"x")
+    (checkout / "weights" / "ANIA_EC.pt").write_bytes(b"x")
+    monkeypatch.setenv("PEGA_ANIA_DIR", str(checkout))
+
+    fasta = tmp_path / "in.fasta"
+    fasta.write_text(">a\nGIGK\n")
+    with pytest.raises(RuntimeError, match="No usable ANIA checkout"):
+        ANIAPredictor().score(fasta)
+
+
+@pytest.fixture
+def fake_ania(monkeypatch, tmp_path):
+    import pega.base
+
+    checkout = tmp_path / "ANIA"
+    (checkout / "src" / "inference").mkdir(parents=True)
+    (checkout / "weights").mkdir()
+    (checkout / "src" / "inference" / "fasta_encoder.py").write_text("\n")
+    (checkout / "src" / "inference" / "ania_predictor.py").write_text("\n")
+    for code in DEFAULT_SPECIES:
+        (checkout / "weights" / f"ANIA_{code}.pt").write_bytes(b"x")
+    monkeypatch.setenv("PEGA_ANIA_DIR", str(checkout))
+
+    # Real measured values, negatives included.
+    rows = {
+        "magainin2": {"SA": 0.5310, "EC": 0.3677, "PA": 0.0718},
+        "melittin": {"SA": 0.2110, "EC": 0.5162, "PA": -0.4166},
+        "polyG": {"SA": 2.7390, "EC": 2.2613, "PA": 2.2322},
+    }
+
+    def fake_run(cmd, desc, cwd=None, env=None):
+        out_path = cmd[cmd.index("--out") + 1]
+        codes = cmd[cmd.index("--species") + 1].split(",")
+        frame = pd.DataFrame({"seq_name": list(rows)})
+        for code in codes:
+            frame[code] = [rows[name][code] for name in rows]
+        frame.to_csv(out_path, index=False)
+
+        class Done:
+            returncode = 0
+            stderr = ""
+        return Done()
+
+    monkeypatch.setattr(
+        pega.base.BasePredictor, "_run_subprocess_with_progress",
+        staticmethod(fake_run),
+    )
+    return rows
+
+
+def test_ania_passes_its_values_through_untransformed(fake_ania, tmp_path):
+    """No rescaling to [0, 1] and no sign flip — negatives must survive."""
+    fasta = tmp_path / "in.fasta"
+    fasta.write_text(">magainin2\nGIGK\n>melittin\nGIGA\n>polyG\nGGGG\n")
+
+    df = ANIAPredictor().score(fasta)
+
+    assert list(df.columns) == ["seq_name", *ANIAPredictor.score_columns()]
+    for name, expected in fake_ania.items():
+        row = df[df["seq_name"] == name].iloc[0]
+        for code, value in expected.items():
+            assert row[f"ANIA_{code}_logMIC"] == pytest.approx(value)
+    # The melittin P. aeruginosa value is negative; a [0, 1] rescale or an
+    # abs() would destroy it.
+    melittin = df[df["seq_name"] == "melittin"].iloc[0]
+    assert melittin["ANIA_PA_logMIC"] < 0
+
+
+def test_ania_asks_for_all_three_species(monkeypatch, fake_ania, tmp_path):
+    import pega.base
+    seen = {}
+    original = pega.base.BasePredictor._run_subprocess_with_progress
+
+    def capture(cmd, desc, cwd=None, env=None):
+        seen["cmd"] = list(cmd)
+        return original(cmd, desc, cwd=cwd, env=env)
+
+    monkeypatch.setattr(
+        pega.base.BasePredictor, "_run_subprocess_with_progress",
+        staticmethod(capture),
+    )
+    fasta = tmp_path / "in.fasta"
+    fasta.write_text(">magainin2\nGIGK\n>melittin\nGIGA\n>polyG\nGGGG\n")
+
+    ANIAPredictor().score(fasta)
+
+    cmd = seen["cmd"]
+    assert cmd[cmd.index("--species") + 1] == "SA,EC,PA"
+    assert "ania_env" in cmd
+    # ANIA's own shell scripts activate three different conda envs; PEGA
+    # drives the two Python entry points directly instead.
+    assert not any("run_ania_predictor.sh" in str(part) for part in cmd)
+
+
+def test_ania_runner_resolution_matches_the_checkpoints():
+    """16x16 is not a tunable: the models take (11, 16, 16)."""
+    assert RESOLUTION == 16
