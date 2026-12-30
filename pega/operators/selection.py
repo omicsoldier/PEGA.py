@@ -122,8 +122,7 @@ def selection(
     k:
         Tournament size (only used when ``method="tournament"``).
     """
-    if len(population) < n:
-        n = len(population)
+    n = min(n, len(population))
 
     methods = {
         "proportional": lambda: proportional(population, n),

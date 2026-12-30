@@ -13,14 +13,25 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pega.operators.crossover import (
-    crossover, available_methods, experimental_methods,
-    single_point_crossover, two_point_crossover,
-    uniform_crossover, cut_and_splice,
+    available_methods,
+    crossover,
+    cut_and_splice,
+    experimental_methods,
+    single_point_crossover,
+    two_point_crossover,
+    uniform_crossover,
 )
 from pega.operators.mutation import (
-    mutate, insert_aa, delete_aa,
-    available_strategies, experimental_strategies,
-    BLOSUM62, PAM30, PAM250, PROPERTY_GROUPS, _AA_TO_GROUP,
+    _AA_TO_GROUP,
+    BLOSUM62,
+    PAM30,
+    PAM250,
+    PROPERTY_GROUPS,
+    available_strategies,
+    delete_aa,
+    experimental_strategies,
+    insert_aa,
+    mutate,
 )
 
 CANONICAL = set("ACDEFGHIKLMNPQRSTVWY")

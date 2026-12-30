@@ -93,7 +93,7 @@ def _conda_available() -> bool:
 def _env_exists(name: str) -> bool:
     result = subprocess.run(
         ["conda", "env", "list"],
-        capture_output=True,
+        capture_output=True, check=False,
         text=True,
     )
     return name in result.stdout
@@ -102,7 +102,7 @@ def _env_exists(name: str) -> bool:
 def _env_functional(name: str, check_cmd: list[str]) -> bool:
     result = subprocess.run(
         ["conda", "run", "-n", name] + check_cmd,
-        capture_output=True,
+        capture_output=True, check=False,
     )
     return result.returncode == 0
 
@@ -117,7 +117,7 @@ def _ampir_installed() -> bool:
     result = subprocess.run(
         ["Rscript", "-e",
          'if (!requireNamespace("ampir", quietly=TRUE)) quit(status=1)'],
-        capture_output=True,
+        capture_output=True, check=False,
     )
     return result.returncode == 0
 
@@ -228,7 +228,7 @@ def create_environment(name: str, force: bool = False) -> bool:
     print(f"  Creating {name} from {yml_path.name}...")
     result = subprocess.run(
         ["conda", "env", "create", "-f", str(yml_path)],
-        text=True,
+        text=True, check=False,
     )
 
     if result.returncode != 0:
@@ -265,7 +265,7 @@ def install_r_ampir() -> bool:
     print("  Installing ampir R package...")
     result = subprocess.run(
         ["Rscript", "-e", 'install.packages("ampir", repos="https://cloud.r-project.org")'],
-        text=True,
+        text=True, check=False,
     )
 
     if result.returncode != 0:

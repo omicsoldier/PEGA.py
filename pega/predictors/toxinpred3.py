@@ -85,7 +85,7 @@ class ToxinPred3Predictor(BasePredictor):
     category = "conda"
 
     @classmethod
-    @functools.lru_cache(maxsize=None)
+    @functools.cache
     def is_available(cls) -> bool:
         # Cached for the same reason as Macrel's: this spawns a "conda run"
         # subprocess and availability cannot change mid-process.
@@ -93,7 +93,7 @@ class ToxinPred3Predictor(BasePredictor):
             return False
         result = subprocess.run(
             ["conda", "run", "-n", _CONDA_ENV, "toxinpred3", "-h"],
-            capture_output=True,
+            capture_output=True, check=False,
         )
         return result.returncode == 0
 

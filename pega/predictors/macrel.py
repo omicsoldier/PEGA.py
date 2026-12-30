@@ -75,7 +75,7 @@ class MacrelPredictor(BasePredictor):
         return "Macrel_score"
 
     @classmethod
-    @functools.lru_cache(maxsize=None)
+    @functools.cache
     def is_available(cls) -> bool:
         # Cached — spawns a "conda run" subprocess, and availability can't
         # change mid-process, so repeated calls (e.g. once per chunk in
@@ -84,7 +84,7 @@ class MacrelPredictor(BasePredictor):
             return False
         result = subprocess.run(
             ["conda", "run", "-n", _CONDA_ENV, "macrel", "--version"],
-            capture_output=True,
+            capture_output=True, check=False,
         )
         return result.returncode == 0
 

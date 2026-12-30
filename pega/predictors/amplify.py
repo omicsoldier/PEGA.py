@@ -105,8 +105,7 @@ def _run_amplify_batch(fasta_path: str, model_type: str, work_dir: str) -> pd.Da
         subprocess.run(
             cmd,
             check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             cwd=work_dir,           # AMPlify writes output files here
             env=env,
         )
@@ -199,7 +198,7 @@ class AmplifyBalancedPredictor(BasePredictor):
         return "AMPlify_balanced_score"
 
     @classmethod
-    @functools.lru_cache(maxsize=None)
+    @functools.cache
     def is_available(cls) -> bool:
         # Cached — spawns a "conda run" subprocess, and availability can't
         # change mid-process, so repeated calls (e.g. once per chunk in
@@ -208,7 +207,7 @@ class AmplifyBalancedPredictor(BasePredictor):
             return False
         result = subprocess.run(
             ["conda", "run", "-n", _CONDA_ENV, "AMPlify", "--help"],
-            capture_output=True,
+            capture_output=True, check=False,
         )
         return result.returncode == 0
 
@@ -237,7 +236,7 @@ class AmplifyImbalancedPredictor(BasePredictor):
         return "AMPlify_imbalanced_score"
 
     @classmethod
-    @functools.lru_cache(maxsize=None)
+    @functools.cache
     def is_available(cls) -> bool:
         # Cached — spawns a "conda run" subprocess, and availability can't
         # change mid-process, so repeated calls (e.g. once per chunk in
@@ -246,7 +245,7 @@ class AmplifyImbalancedPredictor(BasePredictor):
             return False
         result = subprocess.run(
             ["conda", "run", "-n", _CONDA_ENV, "AMPlify", "--help"],
-            capture_output=True,
+            capture_output=True, check=False,
         )
         return result.returncode == 0
 

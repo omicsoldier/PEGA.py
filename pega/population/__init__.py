@@ -48,7 +48,7 @@ from Bio import SeqIO
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
-from pega.operators.mutation import mutate, insert_aa, delete_aa, _CANONICAL
+from pega.operators.mutation import _CANONICAL, delete_aa, insert_aa, mutate
 
 _CANONICAL_LIST: list[str] = list(_CANONICAL)
 

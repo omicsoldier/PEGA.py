@@ -106,8 +106,8 @@ def _suppress_warnings() -> None:
     os.environ["HF_HUB_VERBOSITY"]              = "error"
     os.environ["HF_HUB_DISABLE_PROGRESS_BARS"]  = "1"
     os.environ["TRANSFORMERS_VERBOSITY"]         = "error"
-    import warnings
     import logging
+    import warnings
     warnings.filterwarnings("ignore")
     for logger_name in (
         "tensorflow", "absl", "transformers",
@@ -148,7 +148,7 @@ def cmd_list(args: argparse.Namespace) -> int:
             "  a missing value in a column that is there fails.[/dim]"
         )
     elif args.ensembles:
-        from pega.ensemble import list_ensembles, ENSEMBLES
+        from pega.ensemble import ENSEMBLES, list_ensembles
         table = Table(box=SIMPLE_HEAVY, show_edge=False)
         table.add_column("Name", style="bold cyan")
         table.add_column("Method")

@@ -30,7 +30,6 @@ from tqdm import tqdm
 
 from pega.base import BasePredictor
 
-
 # ---------------------------------------------------------------------------
 # Shared feature extraction
 # ---------------------------------------------------------------------------
@@ -104,9 +103,9 @@ class ModlampRFPredictor(BasePredictor):
     @classmethod
     def is_available(cls) -> bool:
         try:
-            import modlamp   # noqa: F401
-            import joblib    # noqa: F401
-            import sklearn   # noqa: F401
+            import joblib  # noqa: F401
+            import modlamp  # noqa: F401
+            import sklearn  # noqa: F401
             return True
         except ImportError:
             return False
@@ -195,9 +194,9 @@ class ModlampSVMPredictor(BasePredictor):
     @classmethod
     def is_available(cls) -> bool:
         try:
-            import modlamp   # noqa: F401
-            import joblib    # noqa: F401
-            import sklearn   # noqa: F401
+            import joblib  # noqa: F401
+            import modlamp  # noqa: F401
+            import sklearn  # noqa: F401
             return True
         except ImportError:
             return False

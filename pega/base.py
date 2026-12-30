@@ -99,7 +99,7 @@ class BasePredictor(abc.ABC):
         return shutil.which(name) is not None
 
     @staticmethod
-    @functools.lru_cache(maxsize=None)
+    @functools.cache
     def _r_package_installed(package: str) -> bool:
         """Return ``True`` if an R package is installed inside pega_env.
 
@@ -117,7 +117,7 @@ class BasePredictor(abc.ABC):
         result = subprocess.run(
             [rscript, "-e",
              f'if (!requireNamespace("{package}", quietly=TRUE)) quit(status=1)'],
-            capture_output=True,
+            capture_output=True, check=False,
         )
         return result.returncode == 0
 
@@ -166,6 +166,7 @@ class BasePredictor(abc.ABC):
                          open(stderr_path, "wb") as err_f:
                         proc = subprocess.run(
                             cmd, stdout=out_f, stderr=err_f, cwd=cwd, env=env,
+                            check=False,
                         )
                     result_holder["returncode"] = proc.returncode
                 except BaseException as exc:  # noqa: BLE001

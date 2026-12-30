@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # ── Mock calculate_scores so we don't need the real predictors ──────────────
 from Bio import SeqIO
 
+
 def _mock_calculate_scores(fasta_path, predictor_names=None, jobs=1, validate=False, **_kwargs):
     records = list(SeqIO.parse(str(fasta_path), "fasta"))
     n = len(records)
@@ -30,11 +31,16 @@ def _mock_calculate_scores(fasta_path, predictor_names=None, jobs=1, validate=Fa
     })
 
 import pega.utils as _utils
-
 from pega.population import (
-    generate_random, generate_from_seed, generate_from_fasta,
-    score_sequences, compute_fitness, calculate_statistics,
-    log_generation, to_fasta, from_fasta,
+    calculate_statistics,
+    compute_fitness,
+    from_fasta,
+    generate_from_fasta,
+    generate_from_seed,
+    generate_random,
+    log_generation,
+    score_sequences,
+    to_fasta,
 )
 
 CANONICAL = set("ACDEFGHIKLMNPQRSTVWY")
@@ -67,7 +73,6 @@ def main() -> int:
 
 
 def _run_checks() -> int:
-    global ok, fail
 
     # ── generate_random ──────────────────────────────────────────────────────────
     print("\n" + "═"*60)
