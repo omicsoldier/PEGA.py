@@ -56,14 +56,16 @@ jobs:
 
       - name: Check that PEGA imports and the registry discovers everything
         # A predictor module that fails to import only warns, so the suite
-        # can pass while the registry has quietly lost one. 21 is the
+        # can pass while the registry has quietly lost one. 22 is the
         # current count; update it deliberately when a predictor is added.
         run: |
           python -c "
           from pega.registry import registry
+          expected = 22
           found = registry.list_all()
           print(f'{len(found)} predictors discovered')
-          assert len(found) == 21, f'expected 19 predictors, found {len(found)}'
+          assert len(found) == expected, \
+              f'expected {expected} predictors, found {len(found)}: {sorted(p.name for p in found)}'
           "
 
       - name: Tests

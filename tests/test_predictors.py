@@ -29,7 +29,15 @@ from pega.predictors.antibp3 import (
     AntiBP3GramPositivePredictor,
     AntiBP3GramVariablePredictor,
 )
+from pega.predictors.iampcn import (
+    DEFAULT_HEADS,
+    HEAD_SET_VAR,
+    IAMPCNPredictor,
+    head_column,
+    selected_heads,
+)
 from pega.registry import registry
+from pega.runners.iampcn import HEADS
 
 ANTIBP3 = [
     (AntiBP3GramPositivePredictor, "antibp3_gp", 17, "AntiBP3_GP_score", "1"),
@@ -383,3 +391,191 @@ def test_ampidentifier_reports_a_nonzero_exit(monkeypatch, tmp_path):
     fasta.write_text(">a\nGIGK\n")
     with pytest.raises(RuntimeError, match="ampid_env"):
         AMPidentifierPredictor().score(fasta)
+
+
+# ---------------------------------------------------------------------------
+# iAMPCN
+# ---------------------------------------------------------------------------
+
+
+def test_iampcn_is_registered():
+    assert IAMPCNPredictor.name == "iampcn"
+    assert IAMPCNPredictor.predictor_id == 22
+    assert registry.get("iampcn") is IAMPCNPredictor
+    assert registry.get(22) is IAMPCNPredictor
+
+
+def test_iampcn_exposes_all_22_heads():
+    """The paper's 22 second-stage activities, none dropped in transcription."""
+    assert len(HEADS) == 22
+    for key, directory in HEADS.items():
+        assert key.replace("-", "_") == key, f"{key} should use underscores"
+        assert directory  # every key maps to a real directory name
+
+
+def test_iampcn_default_heads_are_known_and_fill_gaps():
+    """The six defaults exist, and deliberately exclude the covered ground."""
+    assert set(DEFAULT_HEADS) <= set(HEADS)
+    assert len(DEFAULT_HEADS) == len(set(DEFAULT_HEADS))
+    # AntiBP3 covers the Gram classes far faster; HemoPI2, ToxinPred3 and
+    # ToxiPep cover the liabilities. Running them here would duplicate a
+    # column at 0.34 s per sequence per head.
+    for covered in ("antigram_positive", "antigram_negative", "antibacterial",
+                    "hemolytic", "cytotoxic", "anti_mammalian_cells"):
+        assert covered in HEADS
+        assert covered not in DEFAULT_HEADS
+
+
+def test_iampcn_liability_heads_are_vetoes_not_activity():
+    """If switched on, the liability-shaped heads must veto, not vouch.
+
+    A column named "hemolytic" read as an activity score would invert its
+    meaning: a high value would help a peptide pass.
+    """
+    for head in ("hemolytic", "cytotoxic", "anti_mammalian_cells"):
+        column = head_column(head)
+        assert column in LIABILITY_COLUMNS
+        frame = pd.DataFrame(columns=["seq_name", column])
+        assert activity_columns(frame) == []
+
+
+def test_iampcn_default_heads_are_activity_columns():
+    for head in DEFAULT_HEADS:
+        column = head_column(head)
+        assert column not in LIABILITY_COLUMNS
+        frame = pd.DataFrame(columns=["seq_name", column])
+        assert activity_columns(frame) == [column]
+
+
+def test_iampcn_head_set_follows_the_environment(monkeypatch):
+    monkeypatch.delenv(HEAD_SET_VAR, raising=False)
+    assert selected_heads() == list(DEFAULT_HEADS)
+
+    monkeypatch.setenv(HEAD_SET_VAR, "antifungal, antiviral")
+    assert selected_heads() == ["antifungal", "antiviral"]
+    assert IAMPCNPredictor.score_column() == "iAMPCN_antifungal_score"
+
+
+@pytest.mark.parametrize("value,match", [
+    ("antifungal,notahead", "notahead"),
+    ("  ,  ", "names no heads"),
+])
+def test_iampcn_rejects_a_bad_head_set(monkeypatch, value, match):
+    """A typo must raise, not silently drop the column that was asked for."""
+    monkeypatch.setenv(HEAD_SET_VAR, value)
+    with pytest.raises(ValueError, match=match):
+        selected_heads()
+
+
+def test_iampcn_reports_a_missing_checkout(monkeypatch, tmp_path):
+    monkeypatch.setenv("PEGA_IAMPCN_DIR", str(tmp_path / "nowhere"))
+    fasta = tmp_path / "in.fasta"
+    fasta.write_text(">a\nGIGK\n")
+    with pytest.raises(RuntimeError, match="setup_environments.sh iampcn"):
+        IAMPCNPredictor().score(fasta)
+
+
+def test_iampcn_rejects_a_checkout_without_weights(monkeypatch, tmp_path):
+    """Code but no checkpoints must not count as a usable clone.
+
+    A shallow clone that ran out of disk leaves exactly this state, and it
+    would otherwise only fail once a scoring run was already under way.
+    """
+    checkout = tmp_path / "iAMPCN"
+    checkout.mkdir()
+    (checkout / "model.py").write_text("# code but no weights\n")
+    (checkout / "data_feature.py").write_text("\n")
+    monkeypatch.setenv("PEGA_IAMPCN_DIR", str(checkout))
+
+    fasta = tmp_path / "in.fasta"
+    fasta.write_text(">a\nGIGK\n")
+    with pytest.raises(RuntimeError, match="1.3 GB of weights"):
+        IAMPCNPredictor().score(fasta)
+
+
+@pytest.fixture
+def fake_iampcn(monkeypatch, tmp_path):
+    """A checkout that looks complete, and a runner that writes scores."""
+    import pega.base
+
+    checkout = tmp_path / "iAMPCN"
+    (checkout / "models" / "AMP_1st").mkdir(parents=True)
+    (checkout / "models" / "AMP_2nd").mkdir(parents=True)
+    (checkout / "model.py").write_text("\n")
+    (checkout / "data_feature.py").write_text("\n")
+    (checkout / "models" / "AMP_1st" / "textcnn_cdhit_40_0.pth.tar").write_bytes(b"x")
+    monkeypatch.setenv("PEGA_IAMPCN_DIR", str(checkout))
+
+    rows = {"magainin2": 0.0835, "cecropinB": 0.1336, "polyG": 0.0329}
+
+    def fake_run(cmd, desc, cwd=None, env=None):
+        out_path = cmd[cmd.index("--out") + 1]
+        heads = cmd[cmd.index("--heads") + 1].split(",")
+        frame = pd.DataFrame({"seq_name": list(rows)})
+        for i, head in enumerate(heads):
+            # A different value per head, so a column mix-up is visible.
+            frame[head] = [v + i for v in rows.values()]
+        frame.to_csv(out_path, index=False)
+
+        class Done:
+            returncode = 0
+            stderr = ""
+        return Done()
+
+    monkeypatch.setattr(
+        pega.base.BasePredictor, "_run_subprocess_with_progress",
+        staticmethod(fake_run),
+    )
+    return rows
+
+
+def test_iampcn_emits_one_column_per_head(monkeypatch, fake_iampcn, tmp_path):
+    monkeypatch.setenv(HEAD_SET_VAR, "antifungal,antiviral,antibiofilm")
+    fasta = tmp_path / "in.fasta"
+    fasta.write_text(">magainin2\nGIGK\n>cecropinB\nKWKL\n>polyG\nGGGG\n")
+
+    df = IAMPCNPredictor().score(fasta)
+
+    assert list(df.columns) == [
+        "seq_name", "iAMPCN_antifungal_score",
+        "iAMPCN_antiviral_score", "iAMPCN_antibiofilm_score",
+    ]
+    assert len(df) == 3
+    assert pd.api.types.is_string_dtype(df["seq_name"])
+    # Head 0 carries the base values; the fixture offsets each later head
+    # by one, so this also proves the columns are not transposed.
+    assert dict(zip(df["seq_name"], df["iAMPCN_antifungal_score"])) == (
+        pytest.approx(fake_iampcn)
+    )
+    assert dict(zip(df["seq_name"], df["iAMPCN_antiviral_score"])) == (
+        pytest.approx({k: v + 1 for k, v in fake_iampcn.items()})
+    )
+
+
+def test_iampcn_passes_only_the_selected_heads(monkeypatch, fake_iampcn,
+                                               tmp_path):
+    """Cost is linear in heads, so the command must not ask for extras."""
+    import pega.base
+    seen = {}
+
+    original = pega.base.BasePredictor._run_subprocess_with_progress
+
+    def capture(cmd, desc, cwd=None, env=None):
+        seen["cmd"] = list(cmd)
+        return original(cmd, desc, cwd=cwd, env=env)
+
+    monkeypatch.setattr(
+        pega.base.BasePredictor, "_run_subprocess_with_progress",
+        staticmethod(capture),
+    )
+    monkeypatch.setenv(HEAD_SET_VAR, "antifungal,anticandida")
+    fasta = tmp_path / "in.fasta"
+    fasta.write_text(">magainin2\nGIGK\n>cecropinB\nKWKL\n>polyG\nGGGG\n")
+
+    IAMPCNPredictor().score(fasta)
+
+    cmd = seen["cmd"]
+    assert cmd[cmd.index("--heads") + 1] == "antifungal,anticandida"
+    assert "iampcn_env" in cmd
+    # The authors' driver is not what PEGA runs; it reports Yes/No only.
+    assert not any("predict.py" in str(part) for part in cmd)

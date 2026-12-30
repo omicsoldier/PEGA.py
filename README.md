@@ -59,6 +59,7 @@ saved automatically as TSV files. It supports datasets from a few sequences up t
 | 19 | AntiBP3 (Gram-var) | SVC — antibacterial, **Gram-variable** | `tox_env` |
 | 20 | AMPidentifier (voting) | Soft-voting ensemble over 22 descriptors | `ampid_env` |
 | 21 | AMPidentifier (SVM) | RBF SVM over 22 descriptors | `ampid_env` |
+| 22 | iAMPCN | CNN — activity **per target class**, six heads | `iampcn_env` |
 
 Predictors 1–10, 20 and 21 score antimicrobial activity in general; 17–19 score it
 **per Gram class**, which is the axis the ensembles cannot reach since
@@ -119,7 +120,7 @@ out-of-fold, not the in-sample figure.
 
 ### What gets installed
 
-PEGA runs 21 predictors across 7 conda environments. Each external tool
+PEGA runs 22 predictors across 8 conda environments. Each external tool
 is pinned in its own environment because their dependencies genuinely
 conflict — the notes under each step explain why.
 
@@ -132,8 +133,9 @@ conflict — the notes under each step explain why.
 | `tox_env` | 12, 14, 17–19 (ToxinPred3, AlgPred2, AntiBP3 ×3) | Pins `scikit-learn==1.0.2` + `numpy==1.22.4` |
 | `toxipep_env` | 13 (ToxiPep) | Pins `numpy<2` for rdkit; the tool itself is cloned, not installed |
 | `ampid_env` | 20, 21 (AMPidentifier ×2) | Its pickles need `scikit-learn==1.8.0`, which requires Python ≥ 3.11 |
+| `iampcn_env` | 22 (iAMPCN) | CPU-only PyTorch; the 1.3 GB of weights are cloned, not installed |
 
-Predictors 1–10 and 17–21 score antimicrobial **activity**. Predictors
+Predictors 1–10 and 17–22 score antimicrobial **activity**. Predictors
 11–16 score **liabilities** — haemolysis, toxicity, allergenicity — where a higher
 score is worse. See [Liability columns](#liability-columns).
 
@@ -416,6 +418,54 @@ conda env create -f envs/ampid_env.yml
 > `ampidentifier_svm` inside an optimisation run, and treat `voting` as
 > a screening column for natural sequences. Same failure mode as
 > HemoPI2's ESM2 model.
+
+**iAMPCN** (predictor 22, activity per target class):
+```bash
+bash setup_environments.sh iampcn
+```
+
+This is the only predictor in the panel that answers *which* organisms a
+peptide acts on. PEGA runs six of its 22 heads by default — **antifungal,
+antiviral, antibiofilm, anticandida, anti-MRSA and antiparasitic** — the
+six that no other column covers. Each becomes its own
+`iAMPCN_<head>_score` column. Change the set with `PEGA_IAMPCN_HEADS`:
+
+```bash
+export PEGA_IAMPCN_HEADS="antifungal,antiviral,anticancer"
+```
+
+> **This is an elite re-scoring pass, not a screening predictor.** Each
+> head is ten checkpoints averaged, measured at **0.34 s per sequence per
+> head** — so the six defaults cost ~2 s per sequence and all 22 cost
+> ~7.8 s, roughly 40× AlgPred3. Run the sweep with
+> `PEGA screen --exclude iampcn`, then `PEGA score` the survivors.
+>
+> **PEGA uses only the second stage, not iAMPCN's AMP/non-AMP call.** The
+> first stage is another general AMP classifier, of which the panel
+> already has twelve, and on a control check it was the worst behaved of
+> them: magainin 2 0.989 and cecropin B 0.972 (both right), but insulin B
+> chain **0.880**, poly-Gly **0.9998** and poly-Glu **0.9985** (all
+> wrong — AMPidentifier scores that same insulin B at 0.017). The
+> activity heads do not share the problem: on the same peptides poly-Gly
+> scores 0.033 antifungal, 0.061 antiviral and 0.002 antibiofilm, which
+> matches their design — they answer "what kind of AMP" for input already
+> believed to be one.
+>
+> Three of the 22 heads are liabilities rather than activities
+> (`hemolytic`, `cytotoxic`, `anti_mammalian_cells`). They are off by
+> default, and registered as **vetoes** so that switching one on makes it
+> count against a peptide rather than for it.
+>
+> The weights are **committed in the git repository** rather than
+> attached to a release, which is why this tool survives where
+> AMPActiPred did not — there is no download that can 404. They are
+> 1.3 GB across 230 checkpoints, so the clone uses `--depth 1` and lands
+> in gitignored `third_party/`.
+>
+> PEGA does not run the authors' `predict.py`: every column of its output
+> is `Yes` or `No`, it calls `os.listdir('tmp_save')` on a directory it
+> never creates, and it runs all 22 heads unconditionally. See
+> `pega/runners/iampcn.py`.
 
 **ToxiPep** (predictor 13, toxicity):
 ```bash
@@ -881,7 +931,8 @@ PEGA/
 │   ├── hemo_env.yml          # HemoPI2 (RF + ESM2)
 │   ├── tox_env.yml           # ToxinPred3 + AlgPred2
 │   ├── toxipep_env.yml       # ToxiPep
-│   └── ampid_env.yml         # AMPidentifier (Python 3.11 + sklearn 1.8)
+│   ├── ampid_env.yml         # AMPidentifier (Python 3.11 + sklearn 1.8)
+│   └── iampcn_env.yml        # iAMPCN (Python 3.11 + CPU PyTorch)
 ├── pega/
 │   ├── predictors/           # one module per predictor
 │   ├── operators/            # GA crossover, mutation, selection
