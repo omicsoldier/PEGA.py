@@ -22,12 +22,15 @@ AUC-ROC 0.977 / MCC 0.859 for the voting ensemble on their internal test
 set, but AUC-ROC 0.950 / MCC 0.742 on an external benchmark of 4,736
 sequences. The second number is the one that describes new peptides.
 
-Which two, and why
-------------------
-The six classifiers are largely redundant — over a 40-peptide panel
-their pairwise Spearman correlations run 0.66 to 0.98, and only 2 of 40
-sequences got different labels. Exposing all six would add five nearly
-identical columns.
+All six, and which to trust
+---------------------------
+PEGA exposes all six classifiers, one predictor each. They are largely
+redundant — over a 40-peptide panel their pairwise Spearman correlations
+run 0.66 to 0.98, and only 2 of 40 sequences got different labels — but
+redundancy is a reason to document a column, not to withhold it, and the
+cost of having them all is negligible: measured over 200 sequences, the
+six together take 9.5 s, about **48 ms per sequence for all of them**,
+against 340 ms per sequence for a *single* iAMPCN head.
 
 What separates them is how they behave on **low-complexity sequences**,
 which matters here more than anywhere else because PEGA's own
@@ -42,18 +45,25 @@ poly-Glu         0.528    0.552    0.997    0.994    0.999    0.814
 
 The boosted-tree models are the worst offenders — LightGBM, which has the
 best internal metrics of the six, scores poly-glycine at **1.000** — and
-``voting`` inherits the problem from them. So PEGA exposes:
+``voting`` inherits the problem from them.
 
-``ampidentifier``
+So the six are not interchangeable, and the output makes the
+disagreement visible rather than hiding it behind one choice:
+
+``ampidentifier`` (20)
     The ``voting`` ensemble, the authors' recommendation and their best
-    model, for continuity with how the tool is meant to be used.
-``ampidentifier_svm``
-    The SVM, which is both the most *divergent* model (Spearman 0.66-0.76
-    against the tree models) and the least misled by low-complexity
-    input. Prefer this one inside a GA, PSO or DE run.
+    model by internal metrics.
+``ampidentifier_svm`` (21)
+    The most *divergent* model (Spearman 0.66-0.76 against the tree
+    models) and the least misled by low-complexity input. **Prefer this
+    one inside a GA, PSO or DE run.**
+``ampidentifier_rf`` (24)
+    The other classifier that holds up on low-complexity input.
+``ampidentifier_gb`` (25), ``ampidentifier_xgb`` (26), ``ampidentifier_lgbm`` (27)
+    The boosted trees. Strongest internal metrics, and the ones to leave
+    out of an optimisation run.
 
-Switch to any of the other four by editing ``_model`` on a subclass; the
-``-m`` values are listed above.
+Drop any of them with ``--exclude``.
 
 The low-complexity caveat in full
 ---------------------------------
@@ -222,6 +232,81 @@ class AMPidentifierPredictor(_AMPidentifierBase):
     @classmethod
     def score_column(cls) -> str:
         return "AMPidentifier_score"
+
+
+class AMPidentifierRFPredictor(_AMPidentifierBase):
+    """AMPidentifier random forest (conda).
+
+    With the SVM, one of the two classifiers least misled by
+    low-complexity sequences — poly-Gly 0.678 and poly-Glu 0.528, against
+    the boosted trees' 0.99+.
+    """
+
+    name = "ampidentifier_rf"
+    display_name = "AMPidentifier (RF)"
+    predictor_id = 24
+    description = "Random forest over physicochemical descriptors (AMPidentifier, conda)."
+    _model = "rf"
+
+    @classmethod
+    def score_column(cls) -> str:
+        return "AMPidentifier_RF_score"
+
+
+class AMPidentifierGBPredictor(_AMPidentifierBase):
+    """AMPidentifier gradient boosting (conda).
+
+    One of the three boosted-tree models. Read the module docstring on
+    low-complexity sequences before using it as a fitness function: it
+    scores poly-Gly 0.994 and poly-Glu 0.997.
+    """
+
+    name = "ampidentifier_gb"
+    display_name = "AMPidentifier (GB)"
+    predictor_id = 25
+    description = "Gradient boosting over physicochemical descriptors (AMPidentifier, conda)."
+    _model = "gb"
+
+    @classmethod
+    def score_column(cls) -> str:
+        return "AMPidentifier_GB_score"
+
+
+class AMPidentifierXGBPredictor(_AMPidentifierBase):
+    """AMPidentifier XGBoost (conda).
+
+    Scores poly-Gly 0.997 and poly-Glu 0.994 — see the module docstring.
+    """
+
+    name = "ampidentifier_xgb"
+    display_name = "AMPidentifier (XGB)"
+    predictor_id = 26
+    description = "XGBoost over physicochemical descriptors (AMPidentifier, conda)."
+    _model = "xgb"
+
+    @classmethod
+    def score_column(cls) -> str:
+        return "AMPidentifier_XGB_score"
+
+
+class AMPidentifierLGBMPredictor(_AMPidentifierBase):
+    """AMPidentifier LightGBM (conda).
+
+    The authors' best single model by internal metrics (accuracy 92.7%,
+    MCC 0.855) and the **worst** of the six on low-complexity sequences:
+    it scores poly-glycine at **1.000** and poly-glutamate at 0.999. Both
+    facts are true at once; see the module docstring.
+    """
+
+    name = "ampidentifier_lgbm"
+    display_name = "AMPidentifier (LGBM)"
+    predictor_id = 27
+    description = "LightGBM over physicochemical descriptors (AMPidentifier, conda)."
+    _model = "lgbm"
+
+    @classmethod
+    def score_column(cls) -> str:
+        return "AMPidentifier_LGBM_score"
 
 
 class AMPidentifierSVMPredictor(_AMPidentifierBase):
