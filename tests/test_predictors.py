@@ -13,10 +13,17 @@ recorded in each module's docstring.
 
 from __future__ import annotations
 
+import os
+
 import pandas as pd
 import pytest
 
 from pega.cutoffs import LIABILITY_COLUMNS, activity_columns
+from pega.predictors.ampidentifier import (
+    MODELS,
+    AMPidentifierPredictor,
+    AMPidentifierSVMPredictor,
+)
 from pega.predictors.antibp3 import (
     AntiBP3GramNegativePredictor,
     AntiBP3GramPositivePredictor,
@@ -238,3 +245,141 @@ def test_antibp3_unavailable_without_conda(monkeypatch):
         assert AntiBP3GramPositivePredictor.is_available() is False
     finally:
         AntiBP3GramPositivePredictor.is_available.cache_clear()
+
+
+# ---------------------------------------------------------------------------
+# AMPidentifier
+# ---------------------------------------------------------------------------
+
+AMPIDENTIFIER = [
+    (AMPidentifierPredictor, "ampidentifier", 20, "AMPidentifier_score", "voting"),
+    (AMPidentifierSVMPredictor, "ampidentifier_svm", 21,
+     "AMPidentifier_SVM_score", "svm"),
+]
+
+
+@pytest.mark.parametrize("cls,name,pid,column,model", AMPIDENTIFIER)
+def test_ampidentifier_is_registered(cls, name, pid, column, model):
+    assert cls.name == name
+    assert cls.predictor_id == pid
+    assert cls.score_column() == column
+    assert cls._model == model
+    assert registry.get(name) is cls
+    assert registry.get(pid) is cls
+
+
+@pytest.mark.parametrize("cls,name,pid,column,model", AMPIDENTIFIER)
+def test_ampidentifier_model_is_one_the_tool_accepts(cls, name, pid, column, model):
+    """A typo in _model would otherwise surface as a missing output file."""
+    assert model in MODELS
+
+
+@pytest.mark.parametrize("cls,name,pid,column,model", AMPIDENTIFIER)
+def test_ampidentifier_is_an_activity_score(cls, name, pid, column, model):
+    assert column not in LIABILITY_COLUMNS
+    frame = pd.DataFrame(columns=["seq_name", column])
+    assert activity_columns(frame) == [column]
+
+
+def test_ampidentifier_models_table_is_complete():
+    """All six -m values the CLI offers, each with its own cutoff."""
+    assert set(MODELS) == {"rf", "svm", "gb", "xgb", "lgbm", "voting"}
+    assert all(0.0 < t < 1.0 for t in MODELS.values())
+
+
+@pytest.fixture
+def fake_ampidentifier(monkeypatch):
+    """Write the CSV AMPidentifier would write, named after the model."""
+    import pega.base
+
+    rows = {"magainin2": 0.9959, "insulinB": 0.0172, "polyG": 0.8728}
+
+    def fake_run(cmd, desc, cwd=None, env=None):
+        out_dir = cmd[cmd.index("-o") + 1]
+        model = cmd[cmd.index("-m") + 1]
+        os.makedirs(out_dir, exist_ok=True)
+        pd.DataFrame({
+            "ID": list(rows),
+            "sequence": ["GIGK", "FVNQ", "GGGG"],
+            "probability_AMP": list(rows.values()),
+            "prediction": [1, 0, 1],
+            "label": ["AMP", "non-AMP", "AMP"],
+        }).to_csv(os.path.join(out_dir, f"predictions_{model}.csv"), index=False)
+
+        class Done:
+            returncode = 0
+            stderr = ""
+        return Done()
+
+    monkeypatch.setattr(
+        pega.base.BasePredictor, "_run_subprocess_with_progress",
+        staticmethod(fake_run),
+    )
+    return rows
+
+
+@pytest.mark.parametrize("cls,name,pid,column,model", AMPIDENTIFIER)
+def test_ampidentifier_parses_its_output(cls, name, pid, column, model,
+                                         fake_ampidentifier, tmp_path):
+    fasta = tmp_path / "in.fasta"
+    fasta.write_text(">magainin2\nGIGK\n>insulinB\nFVNQ\n>polyG\nGGGG\n")
+
+    df = cls().score(fasta)
+
+    assert list(df.columns) == ["seq_name", column]
+    assert dict(zip(df["seq_name"], df[column])) == pytest.approx(
+        fake_ampidentifier
+    )
+    assert df[column].between(0, 1).all()
+    assert pd.api.types.is_string_dtype(df["seq_name"])
+
+
+def test_ampidentifier_reads_the_file_for_its_own_model(monkeypatch, tmp_path):
+    """Each subclass must read predictions_<its model>.csv, not another's.
+
+    The output filename carries the model name, so a subclass reading the
+    wrong file would silently report another classifier's scores.
+    """
+    import pega.base
+
+    def writes_only_voting(cmd, desc, cwd=None, env=None):
+        out_dir = cmd[cmd.index("-o") + 1]
+        os.makedirs(out_dir, exist_ok=True)
+        pd.DataFrame({"ID": ["a"], "probability_AMP": [0.5]}).to_csv(
+            os.path.join(out_dir, "predictions_voting.csv"), index=False)
+
+        class Done:
+            returncode = 0
+            stderr = ""
+        return Done()
+
+    monkeypatch.setattr(
+        pega.base.BasePredictor, "_run_subprocess_with_progress",
+        staticmethod(writes_only_voting),
+    )
+    fasta = tmp_path / "in.fasta"
+    fasta.write_text(">a\nGIGK\n")
+
+    # voting finds its file; svm must not fall back to voting's.
+    assert len(AMPidentifierPredictor().score(fasta)) == 1
+    with pytest.raises(FileNotFoundError, match="predictions_svm.csv"):
+        AMPidentifierSVMPredictor().score(fasta)
+
+
+def test_ampidentifier_reports_a_nonzero_exit(monkeypatch, tmp_path):
+    import pega.base
+
+    def fails(cmd, desc, cwd=None, env=None):
+        class Done:
+            returncode = 1
+            stderr = "boom"
+        return Done()
+
+    monkeypatch.setattr(
+        pega.base.BasePredictor, "_run_subprocess_with_progress",
+        staticmethod(fails),
+    )
+    fasta = tmp_path / "in.fasta"
+    fasta.write_text(">a\nGIGK\n")
+    with pytest.raises(RuntimeError, match="ampid_env"):
+        AMPidentifierPredictor().score(fasta)

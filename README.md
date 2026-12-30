@@ -57,8 +57,10 @@ saved automatically as TSV files. It supports datasets from a few sequences up t
 | 17 | AntiBP3 (Gram+) | Random Forest — antibacterial, **Gram-positive** | `tox_env` |
 | 18 | AntiBP3 (Gram−) | Extra Trees — antibacterial, **Gram-negative** | `tox_env` |
 | 19 | AntiBP3 (Gram-var) | SVC — antibacterial, **Gram-variable** | `tox_env` |
+| 20 | AMPidentifier (voting) | Soft-voting ensemble over 22 descriptors | `ampid_env` |
+| 21 | AMPidentifier (SVM) | RBF SVM over 22 descriptors | `ampid_env` |
 
-Predictors 1–10 score antimicrobial activity in general; 17–19 score it
+Predictors 1–10, 20 and 21 score antimicrobial activity in general; 17–19 score it
 **per Gram class**, which is the axis the ensembles cannot reach since
 they are built from general AMP predictors. Predictors 11–16 score
 different endpoints — liabilities rather than activity — and are
@@ -117,7 +119,7 @@ out-of-fold, not the in-sample figure.
 
 ### What gets installed
 
-PEGA runs 19 predictors across 6 conda environments. Each external tool
+PEGA runs 21 predictors across 7 conda environments. Each external tool
 is pinned in its own environment because their dependencies genuinely
 conflict — the notes under each step explain why.
 
@@ -129,8 +131,9 @@ conflict — the notes under each step explain why.
 | `hemo_env` | 11, 15 (HemoPI2 RF and ESM2) | Pins `scikit-learn==1.3.1` |
 | `tox_env` | 12, 14, 17–19 (ToxinPred3, AlgPred2, AntiBP3 ×3) | Pins `scikit-learn==1.0.2` + `numpy==1.22.4` |
 | `toxipep_env` | 13 (ToxiPep) | Pins `numpy<2` for rdkit; the tool itself is cloned, not installed |
+| `ampid_env` | 20, 21 (AMPidentifier ×2) | Its pickles need `scikit-learn==1.8.0`, which requires Python ≥ 3.11 |
 
-Predictors 1–10 and 17–19 score antimicrobial **activity**. Predictors
+Predictors 1–10 and 17–21 score antimicrobial **activity**. Predictors
 11–16 score **liabilities** — haemolysis, toxicity, allergenicity — where a higher
 score is worse. See [Liability columns](#liability-columns).
 
@@ -365,6 +368,55 @@ conda env create -f envs/tox_env.yml   # already includes it
 > 0.51. Bajiya N. et al. (2024), *Antibiotics* 13(2):168,
 > [doi:10.3390/antibiotics13020168](https://doi.org/10.3390/antibiotics13020168).
 
+**AMPidentifier** (predictors 20–21, general antimicrobial activity):
+```bash
+conda env create -f envs/ampid_env.yml
+```
+
+> **Not peer-reviewed.** The repository describes an application note as
+> *submitted* to J. Chem. Inf. Model.; the suggested citation carries no
+> DOI, only an INPI software registration (BR 51 2025 005859-4). Weight
+> it with the **external** benchmark figure — AUC-ROC 0.950 / MCC 0.742
+> on 4,736 sequences — not the internal 0.977 / 0.859.
+>
+> It needs an environment of its own for an unusual reason: a version
+> *floor*. Its pickles are stamped `_sklearn_version = 1.8.0`, and
+> scikit-learn 1.8 requires Python ≥ 3.11, while `pega_env` is 3.10.
+> Loading them there makes scikit-learn warn that it "might lead to
+> breaking code or invalid results". Under Python 3.11 with
+> scikit-learn 1.8.0 that warning disappears and the scores are
+> unchanged — so the mismatch is avoidable, and this environment avoids
+> it.
+>
+> **Six classifiers are available** (`rf`, `svm`, `gb`, `xgb`, `lgbm`,
+> `voting`); PEGA exposes two, chosen on measurement rather than on the
+> tool's own ranking. Over a 40-peptide panel the six correlate at
+> Spearman 0.66–0.98 and only 2 of 40 sequences get different labels, so
+> five extra columns would be nearly redundant. What separates them is
+> **low-complexity sequences**:
+>
+> | sequence | rf | svm | gb | xgb | lgbm | voting |
+> |---|---|---|---|---|---|---|
+> | poly-Gly | 0.678 | 0.696 | 0.994 | 0.997 | **1.000** | 0.873 |
+> | poly-Glu | 0.528 | 0.552 | 0.997 | 0.994 | **0.999** | 0.814 |
+>
+> LightGBM has the best internal metrics of the six and scores
+> poly-glycine at 1.000; `voting` inherits the problem from the boosted
+> trees. So PEGA exposes `voting` (the authors' recommendation) and the
+> **SVM**, which is both the most divergent model and the least misled.
+>
+> **It is not broken — it is out of distribution on repeats.** On real
+> protein fragments it is right: insulin B chain 0.017, a ubiquitin
+> fragment 0.029, magainin 2 0.996, cecropin B 0.998, LL-37 0.995,
+> melittin 0.988. Its training negatives were presumably real proteins.
+>
+> The consequence is specific to PEGA: **do not drive a GA, PSO or DE run
+> on this score alone** — the optimisers generate low-complexity
+> sequences in quantity and would be rewarded for it. Prefer
+> `ampidentifier_svm` inside an optimisation run, and treat `voting` as
+> a screening column for natural sequences. Same failure mode as
+> HemoPI2's ESM2 model.
+
 **ToxiPep** (predictor 13, toxicity):
 ```bash
 bash setup_environments.sh toxipep
@@ -503,6 +555,16 @@ vote**: one predictor or ensemble at `>= 0.5` is enough, because they
 disagree constantly and requiring consensus would reject nearly
 everything. **Liabilities are vetoes**: one high haemolysis score drops
 the peptide however active it looks.
+
+> **Adding activity predictors makes `PASS` easier, by design.** With
+> seven predictors able to vouch, one noisy score carries a peptide
+> through: on a four-peptide check, insulin B chain passed on
+> `AntiBP3_GP_score` 0.55 and poly-glycine on `AMPidentifier_score` 0.87,
+> with no liability predictor installed to veto them. That is the vote
+> rule working as specified, not a bug — but it means the verdict is a
+> triage filter, not a verdict, and it gets looser as activity columns
+> are added. Use `--weights`, or exclude the predictors you do not trust,
+> when you need something stricter.
 
 **A column that is not there is a test that never ran** — the predictor
 is not installed, or you left it out with `--exclude` — so it is skipped
@@ -818,7 +880,8 @@ PEGA/
 │   ├── amplify_env.yml       # AMPlify (Python 3.6 base only)
 │   ├── hemo_env.yml          # HemoPI2 (RF + ESM2)
 │   ├── tox_env.yml           # ToxinPred3 + AlgPred2
-│   └── toxipep_env.yml       # ToxiPep
+│   ├── toxipep_env.yml       # ToxiPep
+│   └── ampid_env.yml         # AMPidentifier (Python 3.11 + sklearn 1.8)
 ├── pega/
 │   ├── predictors/           # one module per predictor
 │   ├── operators/            # GA crossover, mutation, selection

@@ -1,0 +1,46 @@
+name: ampid_env
+channels:
+  # conda-forge before bioconda, and nodefaults, for the same reason as
+  # macrel_env.yml — see the comment there.
+  - conda-forge
+  - nodefaults
+
+# AMPidentifier (general antimicrobial activity, six classifiers).
+#
+# This needs an environment of its own, and the reason is a version floor
+# rather than the usual ceiling. Its model pickles are stamped
+# `_sklearn_version = 1.8.0`, and scikit-learn 1.8 requires Python >= 3.11.
+# pega_env is Python 3.10, where the newest installable scikit-learn is
+# 1.7.2 — and loading these pickles there makes scikit-learn itself warn:
+#
+#   InconsistentVersionWarning: Trying to unpickle estimator
+#   DecisionTreeClassifier from version 1.8.0 when using version 1.7.2.
+#   This might lead to breaking code or invalid results.
+#
+# Verified: under Python 3.11 with scikit-learn 1.8.0 that warning does
+# not appear at all, and the scores are unchanged from the 1.7.2 run — so
+# the mismatch is avoidable, and this environment avoids it rather than
+# shipping a known-risky load.
+#
+# scikit-learn is not pinned by the package itself, so pip would resolve
+# whatever is newest for the interpreter. Pinned here deliberately.
+
+dependencies:
+  # The oldest Python that scikit-learn 1.8 supports.
+  - python=3.11
+  - pip
+  - pip:
+      - ampidentifier==2.0.3
+      # The version the models were saved with. Not a precaution.
+      - scikit-learn==1.8.0
+      # Declared by the package; listed so the resolve is reproducible.
+      - xgboost>=1.6.0
+      - lightgbm>=4.0.0
+      - numpy
+      - pandas
+      - scipy
+      - joblib
+      - biopython
+      - modlamp>=4.3.2
+      - matplotlib>=3.5.0
+      - seaborn>=0.12.0
