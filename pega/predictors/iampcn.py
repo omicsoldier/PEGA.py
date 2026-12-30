@@ -3,11 +3,11 @@ pega.predictors.iampcn
 ======================
 iAMPCN predictor — activity against specific target classes (conda).
 
-One predictor, several columns, as Macrel emits two. iAMPCN ships 22
-second-stage heads; PEGA runs the six that answer questions no other
-column in the panel does — antifungal, antiviral, antibiofilm,
-anticandida, anti-MRSA and antiparasitic. Change the set with
-``PEGA_IAMPCN_HEADS`` (see :data:`HEAD_SET_VAR`).
+One predictor, 22 columns, as Macrel emits two. **All of iAMPCN's
+second-stage heads run**, because which of them are worth keeping is a
+question for a curated benchmark rather than for a handful of control
+peptides. Narrow the set with ``PEGA_IAMPCN_HEADS`` (see
+:data:`HEAD_SET_VAR`) once you have results to prune on.
 
 Why only the heads, and not the first stage
 -------------------------------------------
@@ -30,11 +30,29 @@ already believed to be one.
 
 Cost, and what it means for how to use this
 -------------------------------------------
-Each head is ten checkpoints, averaged. Measured on 100 sequences:
-feature extraction 0.23 s for the batch, then **0.34 s per sequence per
-head**. The six default heads therefore cost about 2 s per sequence, and
-all 22 about 7.8 s — roughly 40x AlgPred3, which was already the second
-slowest predictor in the panel.
+Each head is ten checkpoints, averaged, so all 22 heads mean 220
+checkpoints. The cost has two parts, and the fixed one is the surprise:
+
+* **~53 s fixed per invocation**, loading those 220 checkpoints. This
+  does not depend on how many sequences are scored.
+* **~7.6 s per sequence**, measured on a 100-sequence batch (feature
+  extraction 0.23 s for the whole batch, then 0.34 s per sequence per
+  head).
+
+So three peptides take about 67 s, of which the loading is 95%, while a
+hundred take about 13 minutes. Either way this is by a wide margin the
+most expensive thing PEGA runs — roughly 40x AlgPred3 per sequence, and
+AlgPred3 was already the second slowest in the panel.
+
+Two consequences. A screen should use ``--exclude iampcn`` and come back
+to the survivors. And when it does run, give it the whole shortlist in
+one call rather than peptide by peptide: the 53 s is paid once per
+invocation, so 20 separate calls pay it 20 times.
+
+The encoding is shared across heads, so the per-sequence part is linear
+in the number of heads and nothing else: ``PEGA_IAMPCN_HEADS`` with six
+heads costs about 2 s per sequence, on the same fixed overhead scaled to
+60 checkpoints (~15 s).
 
 **This is an elite re-scoring pass, not a screening or inner-loop
 predictor.** On a million-sequence screen it is the only thing that would
@@ -94,18 +112,45 @@ _DIR_VAR = "PEGA_IAMPCN_DIR"
 #: Environment variable naming which heads to run, comma-separated.
 HEAD_SET_VAR = "PEGA_IAMPCN_HEADS"
 
-#: The heads PEGA runs unless told otherwise: the six that answer a
-#: question no other column in the panel does. Deliberately excludes
-#: antibacterial and the two Gram heads (AntiBP3 covers those, far faster
-#: and far better behaved on controls) and the haemolysis/cytotoxicity
-#: heads (HemoPI2, ToxinPred3 and ToxiPep cover those).
+#: Every head iAMPCN ships. All 22 run by default: which of them earn
+#: their place is a question for a curated benchmark, not for a handful
+#: of control peptides, so none is pruned here on the strength of how it
+#: scored magainin 2 or poly-glycine. Narrow the set with
+#: :data:`HEAD_SET_VAR` or drop the predictor with ``--exclude``.
+#:
+#: This is the single largest cost in the panel — see the module
+#: docstring — so a screen will usually want ``--exclude iampcn`` with a
+#: narrower set on the survivors.
 DEFAULT_HEADS: tuple[str, ...] = (
-    "antifungal",
-    "antiviral",
-    "antibiofilm",
-    "anticandida",
+    # General and bacterial.
+    "antibacterial",
+    "antigram_positive",
+    "antigram_negative",
     "antimrsa",
+    "antitb",
+    # Fungal.
+    "antifungal",
+    "anticandida",
+    # Viral.
+    "antiviral",
+    "antihiv",
+    # Parasitic.
     "antiparasitic",
+    "antimalarial",
+    "antiplasmodial",
+    "antiprotozoal",
+    # Other activities.
+    "antibiofilm",
+    "anticancer",
+    "chemotactic",
+    "anurandefense",
+    "insecticidal",
+    "endotoxin",
+    # Liabilities — reported as vetoes, not as activity. See
+    # LIABILITY_HEADS.
+    "hemolytic",
+    "cytotoxic",
+    "anti_mammalian_cells",
 )
 
 #: Where ``setup_environments.sh iampcn`` clones the repository. Kept
