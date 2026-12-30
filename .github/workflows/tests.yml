@@ -61,7 +61,7 @@ jobs:
         run: |
           python -c "
           from pega.registry import registry
-          expected = 23
+          expected = 27
           found = registry.list_all()
           print(f'{len(found)} predictors discovered')
           assert len(found) == expected, \
@@ -96,4 +96,4 @@ jobs:
         # Zero findings as of the commit that added this workflow. Keeping
         # it at zero is the point: with a backlog, a new finding hides in
         # the noise.
-        run: ruff check pega/ tests/
+        run: ruff check pega/ tests/ tools/

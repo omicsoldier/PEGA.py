@@ -27,8 +27,12 @@ from pega.cutoffs import (
 )
 from pega.predictors.ampidentifier import (
     MODELS,
+    AMPidentifierGBPredictor,
+    AMPidentifierLGBMPredictor,
     AMPidentifierPredictor,
+    AMPidentifierRFPredictor,
     AMPidentifierSVMPredictor,
+    AMPidentifierXGBPredictor,
 )
 from pega.predictors.ania import DEFAULT_SPECIES, ANIAPredictor
 from pega.predictors.antibp3 import (
@@ -272,6 +276,14 @@ AMPIDENTIFIER = [
     (AMPidentifierPredictor, "ampidentifier", 20, "AMPidentifier_score", "voting"),
     (AMPidentifierSVMPredictor, "ampidentifier_svm", 21,
      "AMPidentifier_SVM_score", "svm"),
+    (AMPidentifierRFPredictor, "ampidentifier_rf", 24,
+     "AMPidentifier_RF_score", "rf"),
+    (AMPidentifierGBPredictor, "ampidentifier_gb", 25,
+     "AMPidentifier_GB_score", "gb"),
+    (AMPidentifierXGBPredictor, "ampidentifier_xgb", 26,
+     "AMPidentifier_XGB_score", "xgb"),
+    (AMPidentifierLGBMPredictor, "ampidentifier_lgbm", 27,
+     "AMPidentifier_LGBM_score", "lgbm"),
 ]
 
 
@@ -296,6 +308,19 @@ def test_ampidentifier_is_an_activity_score(cls, name, pid, column, model):
     assert column not in LIABILITY_COLUMNS
     frame = pd.DataFrame(columns=["seq_name", column])
     assert activity_columns(frame) == [column]
+
+
+def test_ampidentifier_exposes_every_model_the_cli_offers():
+    """All six are reachable; none is left behind an edit to _model.
+
+    They are largely redundant, but the redundancy is diagnostic: on
+    poly-Gly the RF says 0.678 and the SVM 0.696 while LightGBM says
+    1.000, and that split is only visible if every column is there.
+    """
+    exposed = {cls._model for cls, *_ in AMPIDENTIFIER}
+    assert exposed == set(MODELS)
+    assert len({cls.predictor_id for cls, *_ in AMPIDENTIFIER}) == len(MODELS)
+    assert len({cls.score_column() for cls, *_ in AMPIDENTIFIER}) == len(MODELS)
 
 
 def test_ampidentifier_models_table_is_complete():

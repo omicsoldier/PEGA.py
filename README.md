@@ -61,6 +61,10 @@ saved automatically as TSV files. It supports datasets from a few sequences up t
 | 21 | AMPidentifier (SVM) | RBF SVM over 22 descriptors | `ampid_env` |
 | 22 | iAMPCN | CNN — activity **per target class**, six heads | `iampcn_env` |
 | 23 | ANIA | Inception-attention — predicted **MIC per species**, three columns | `ania_env` |
+| 24 | AMPidentifier (RF) | Random forest over 22 descriptors | `ampid_env` |
+| 25 | AMPidentifier (GB) | Gradient boosting over 22 descriptors | `ampid_env` |
+| 26 | AMPidentifier (XGB) | XGBoost over 22 descriptors | `ampid_env` |
+| 27 | AMPidentifier (LGBM) | LightGBM over 22 descriptors | `ampid_env` |
 
 Predictors 1–10, 20 and 21 score antimicrobial activity in general; 17–19 score it
 **per Gram class**, which is the axis the ensembles cannot reach since
@@ -121,7 +125,7 @@ out-of-fold, not the in-sample figure.
 
 ### What gets installed
 
-PEGA runs 23 predictors across 9 conda environments. Each external tool
+PEGA runs 27 predictors across 9 conda environments. Each external tool
 is pinned in its own environment because their dependencies genuinely
 conflict — the notes under each step explain why.
 
@@ -133,12 +137,12 @@ conflict — the notes under each step explain why.
 | `hemo_env` | 11, 15 (HemoPI2 RF and ESM2) | Pins `scikit-learn==1.3.1` |
 | `tox_env` | 12, 14, 17–19 (ToxinPred3, AlgPred2, AntiBP3 ×3) | Pins `scikit-learn==1.0.2` + `numpy==1.22.4` |
 | `toxipep_env` | 13 (ToxiPep) | Pins `numpy<2` for rdkit; the tool itself is cloned, not installed |
-| `ampid_env` | 20, 21 (AMPidentifier ×2) | Its pickles need `scikit-learn==1.8.0`, which requires Python ≥ 3.11 |
+| `ampid_env` | 20, 21, 24–27 (AMPidentifier ×6) | Its pickles need `scikit-learn==1.8.0`, which requires Python ≥ 3.11 |
 | `iampcn_env` | 22 (iAMPCN) | CPU-only PyTorch; the 1.3 GB of weights are cloned, not installed |
 | `ania_env` | 23 (ANIA) | Carries **R** as well as PyTorch — the CGR encoding is an R package |
 
-Predictors 1–10 and 17–22 score antimicrobial **activity**. Predictor 23
-reports a predicted **potency** and stands apart from both — see below.
+Predictors 1–10, 17–22 and 24–27 score antimicrobial **activity**.
+Predictor 23 reports a predicted **potency** and stands apart from both — see below.
 Predictors 11–16 score **liabilities** — haemolysis, toxicity, allergenicity — where a higher
 score is worse. See [Liability columns](#liability-columns).
 
@@ -393,11 +397,14 @@ conda env create -f envs/ampid_env.yml
 > unchanged — so the mismatch is avoidable, and this environment avoids
 > it.
 >
-> **Six classifiers are available** (`rf`, `svm`, `gb`, `xgb`, `lgbm`,
-> `voting`); PEGA exposes two, chosen on measurement rather than on the
-> tool's own ranking. Over a 40-peptide panel the six correlate at
-> Spearman 0.66–0.98 and only 2 of 40 sequences get different labels, so
-> five extra columns would be nearly redundant. What separates them is
+> **All six classifiers are exposed** (`voting` 20, `svm` 21, `rf` 24,
+> `gb` 25, `xgb` 26, `lgbm` 27), one predictor each. They are largely
+> redundant — over a 40-peptide panel they correlate at Spearman
+> 0.66–0.98 and only 2 of 40 sequences get different labels — but
+> redundancy is a reason to document a column, not to withhold it, and
+> having them all is cheap: measured over 200 sequences the six together
+> take 9.5 s, about **48 ms per sequence for all of them**, against
+> 340 ms per sequence for a *single* iAMPCN head. What separates them is
 > **low-complexity sequences**:
 >
 > | sequence | rf | svm | gb | xgb | lgbm | voting |
@@ -407,8 +414,14 @@ conda env create -f envs/ampid_env.yml
 >
 > LightGBM has the best internal metrics of the six and scores
 > poly-glycine at 1.000; `voting` inherits the problem from the boosted
-> trees. So PEGA exposes `voting` (the authors' recommendation) and the
-> **SVM**, which is both the most divergent model and the least misled.
+> trees. The six are therefore **not interchangeable**, and having all of
+> them puts that disagreement in the output instead of behind one
+> choice — on poly-Gly the RF says 0.678 and the SVM 0.696 while
+> LightGBM says 1.000.
+>
+> **Prefer `ampidentifier_svm` inside a GA, PSO or DE run**, with
+> `ampidentifier_rf` as the other one that holds up; leave the three
+> boosted trees out of an optimisation run with `--exclude`.
 >
 > **It is not broken — it is out of distribution on repeats.** On real
 > protein fragments it is right: insulin B chain 0.017, a ubiquitin
