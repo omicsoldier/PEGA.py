@@ -1,0 +1,48 @@
+name: ania_env
+channels:
+  # pytorch first so the cpuonly build wins; conda-forge before anything
+  # else for the same reason as macrel_env.yml.
+  - pytorch
+  - conda-forge
+  - nodefaults
+
+# ANIA (predicted MIC per bacterial species).
+#
+# This environment is unusual twice over.
+#
+# First, it carries **R alongside PyTorch**. ANIA's input is a Chaos Game
+# Representation computed by the R package `kaos`, reached through rpy2,
+# and there is no Python implementation in the repository. Note that rpy2
+# cannot locate R inside a conda environment by itself — it raises
+# "RuntimeError: Unable to determine R_HOME" — so pega/runners/ania.py
+# sets R_HOME from the interpreter's own prefix.
+#
+# Second, it replaces **three** environments with one. ANIA ships
+# envs/ANIA_Data.yml, envs/ANIA_R.yml and envs/ANIA_DL.yml and activates
+# a different one per pipeline stage. Those files are `conda env export`
+# dumps of over 300 pinned packages each, carrying r-essentials, the
+# whole tidyverse and JupyterLab, none of which the CGR encoding or the
+# inference touches; they also draw on the `defaults` channel, which is
+# Anaconda's commercial one. Verified: torch, rpy2 and kaos coexist in
+# this single environment, and the predictions are identical to the
+# three-environment run.
+#
+# `r-kaos` is on conda-forge, so the `Rscript -e 'install.packages("kaos")'`
+# step their README prescribes is not needed either.
+
+dependencies:
+  - python=3.11
+  - pip
+  # cpuonly is the point of the channel ordering above. Not pinned below
+  # 2.6: the runner allowlists the one class that made ANIA's torch-2.4
+  # checkpoints fail under the newer weights_only default, so this works
+  # on both sides of that change.
+  - pytorch
+  - cpuonly
+  # The CGR half.
+  - r-base
+  - r-kaos
+  - rpy2
+  - numpy
+  - pandas
+  - scipy

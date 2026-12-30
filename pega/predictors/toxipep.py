@@ -116,14 +116,14 @@ class ToxiPepPredictor(BasePredictor):
     category = "conda"
 
     @classmethod
-    @functools.lru_cache(maxsize=None)
+    @functools.cache
     def _env_ready(cls) -> bool:
         """Whether toxipep_env exists and imports. Cached: spawns conda."""
         if not cls._executable_on_path("conda"):
             return False
         result = subprocess.run(
             ["conda", "run", "-n", _CONDA_ENV, "python", "-c", "import torch, rdkit"],
-            capture_output=True,
+            capture_output=True, check=False,
         )
         return result.returncode == 0
 

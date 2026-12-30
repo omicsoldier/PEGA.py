@@ -113,7 +113,10 @@ class AmPEPpyPredictor(BasePredictor):
             for f in glob.glob(os.path.join(os.getcwd(), "*features.csv")):
                 try:
                     os.remove(f)
-                except Exception:
+                except OSError:
+                    # Best-effort tidy-up of someone else's scratch files.
+                    # If one cannot be removed the scores are still valid,
+                    # so this must not take the run down with it.
                     pass
 
             return df.dropna(subset=["amPEPpy_score"]).reset_index(drop=True)

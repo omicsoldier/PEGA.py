@@ -26,8 +26,8 @@ class PredictorRegistry:
     def _discover(self) -> None:
         if self._discovered:
             return
-        from pega.base import BasePredictor
         import pega.predictors as predictors_pkg
+        from pega.base import BasePredictor
 
         for module_info in pkgutil.iter_modules(predictors_pkg.__path__):
             module_name = f"pega.predictors.{module_info.name}"

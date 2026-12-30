@@ -9,8 +9,8 @@ from __future__ import annotations
 import os
 import sys
 import time
-from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -52,6 +52,7 @@ def _prepare_fasta(fasta_path: Path) -> tuple[Path, dict]:
         (temp_fasta_path, {pep_id: {original_header, length}})
     """
     import tempfile
+
     from Bio import SeqIO
     from Bio.SeqRecord import SeqRecord
 
@@ -72,7 +73,10 @@ def _prepare_fasta(fasta_path: Path) -> tuple[Path, dict]:
         print(f"  [info] {n_dup} duplicate seq_name(s) → assigned sequential IDs.",
               file=sys.stderr)
 
-    tmp = tempfile.NamedTemporaryFile(
+    # Not a context manager on purpose: delete=False and the caller gets
+    # the path back, so the file has to outlive this function. It is
+    # closed below and unlinked by calculate_scores when it is done.
+    tmp = tempfile.NamedTemporaryFile(  # noqa: SIM115
         mode="w", suffix=".fasta", delete=False, prefix="pega_prep_"
     )
     SeqIO.write(new_recs, tmp, "fasta")
@@ -209,15 +213,18 @@ def screen_sequences(
         ``"scores"``, ``"dir"``.
     """
     import tempfile
+
     from Bio import SeqIO as _SeqIO
-    from Bio.SeqRecord import SeqRecord as _SeqRecord
     from Bio.Seq import Seq as _Seq
+    from Bio.SeqRecord import SeqRecord as _SeqRecord
 
     fasta_path = Path(fasta_path)
 
     # ── Output folder ──────────────────────────────────────────────────
     if output_dir is None:
-        timestamp  = datetime.now().strftime("%Y%m%d_%H%M%S")
+        # Local time on purpose: this names a folder the user reads in
+        # their own timezone, where a UTC stamp would be a surprise.
+        timestamp  = datetime.now().strftime("%Y%m%d_%H%M%S")  # noqa: DTZ005
         output_dir = Path(_DEFAULT_RESULTS_DIR) / f"PEGA_screen_{timestamp}"
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -465,7 +472,7 @@ def calculate_scores(
 
     # ── Validation + header ────────────────────────────────────────────
     if validate:
-        from pega.preprocess.validator import validate_fasta, _fasta_stats_from_path
+        from pega.preprocess.validator import _fasta_stats_from_path, validate_fasta
         stats = _fasta_stats_from_path(fasta_path)
         predictor_label = ("all available" if predictor_names is None
                            else ", ".join(predictor_names))
@@ -567,7 +574,10 @@ def calculate_scores(
             t0 = time.perf_counter()
             try:
                 dfs[cls.name] = cls().score(fasta_path)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - see below
+                # Deliberately blind: a predictor is third-party code in
+                # another conda environment and may raise anything at all.
+                # One failing must cost its column, not the whole run.
                 errors[cls.display_name] = str(exc)
                 print(f"  [warning] {cls.display_name} failed "
                       f"({time.perf_counter()-t0:.1f}s): {exc}", file=sys.stderr)
@@ -604,7 +614,10 @@ def calculate_scores(
                         name, df, elapsed = future.result()
                         dfs[name] = df
                         finished[cls.name] = (f"{cls.display_name} ✓", elapsed)
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001
+                        # Blind for the same reason as the sequential path
+                        # above: one third-party predictor must not take
+                        # the other fifteen down with it.
                         errors[cls.display_name] = str(exc)
                         finished[cls.name] = (f"{cls.display_name} ✗", None)
                         print(f"       failed: {exc}", file=sys.stderr)
@@ -640,7 +653,7 @@ def calculate_scores(
         )
 
     # ── Ensemble scores ────────────────────────────────────────────────
-    from pega.ensemble import compute_ensembles, ENSEMBLES
+    from pega.ensemble import ENSEMBLES, compute_ensembles
     if ensemble_names is None:
         merged = compute_ensembles(merged)
     elif ensemble_names:
@@ -672,7 +685,8 @@ def calculate_scores(
     # ── Export ────────────────────────────────────────────────────────
     if not _no_export:
         if export_tsv is None:
-            timestamp  = datetime.now().strftime("%Y%m%d_%H%M%S")
+            # Local time, as above.
+            timestamp  = datetime.now().strftime("%Y%m%d_%H%M%S")  # noqa: DTZ005
             export_tsv = (
                 Path(_DEFAULT_RESULTS_DIR) / f"PEGA_results_{timestamp}.tsv"
             )

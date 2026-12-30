@@ -12,6 +12,9 @@
 #   bash setup_environments.sh hemo       # create only hemo_env
 #   bash setup_environments.sh tox        # create only tox_env
 #   bash setup_environments.sh toxipep    # create only toxipep_env
+#   bash setup_environments.sh ampid      # create only ampid_env
+#   bash setup_environments.sh iampcn     # create only iampcn_env (clones 1.3 GB)
+#   bash setup_environments.sh ania       # create only ania_env (R + PyTorch)
 #   bash setup_environments.sh --status   # show environment status
 #
 # After running this script, activate the main environment and install PEGA:
@@ -52,7 +55,8 @@ show_status() {
     echo ""
     echo "PEGA environment status"
     echo "────────────────────────────────────────"
-    for name in pega_env macrel_env amplify_env hemo_env tox_env toxipep_env; do
+    for name in pega_env macrel_env amplify_env hemo_env tox_env toxipep_env \
+                ampid_env iampcn_env ania_env; do
         if env_exists "$name"; then
             ok "$name  [exists]"
         else
@@ -327,20 +331,142 @@ if ! command -v conda &>/dev/null; then
     exit 1
 fi
 
+# ---------------------------------------------------------------------------
+# ampid_env
+# ---------------------------------------------------------------------------
+create_ampid_env() {
+    echo ""
+    echo "── ampid_env ─────────────────────────────"
+    if env_exists "ampid_env"; then
+        ok "ampid_env already exists — skipping."
+    else
+        info "Creating ampid_env from envs/ampid_env.yml ..."
+        conda env create -f "${ENVS_DIR}/ampid_env.yml"
+        ok "ampid_env created."
+    fi
+
+    # Nothing to clone: AMPidentifier ships its 66.7 MB of models inside the
+    # wheel and downloads nothing at runtime.
+    if conda run -n ampid_env ampidentifier --help &>/dev/null; then
+        ok "AMPidentifier responds (predictors 20-21)."
+    else
+        fail "ampid_env created but 'ampidentifier --help' failed — check the environment."
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# iampcn_env
+# ---------------------------------------------------------------------------
+create_iampcn_env() {
+    echo ""
+    echo "── iampcn_env ────────────────────────────"
+    if env_exists "iampcn_env"; then
+        ok "iampcn_env already exists — skipping."
+    else
+        info "Creating iampcn_env from envs/iampcn_env.yml ..."
+        conda env create -f "${ENVS_DIR}/iampcn_env.yml"
+        ok "iampcn_env created."
+    fi
+
+    # iAMPCN is cloned for the same reason as ToxiPep, plus a second one:
+    # its 1.3 GB of weights are committed in the git repository itself
+    # rather than attached to a release, so they come with the clone and
+    # there is no download that can 404 later. --depth 1 keeps it to one
+    # revision; the full history would be several times larger.
+    local ia_dir="${SCRIPT_DIR}/third_party/iAMPCN"
+    if [ -f "${ia_dir}/model.py" ] && [ -d "${ia_dir}/models/AMP_2nd" ]; then
+        ok "iAMPCN already cloned at third_party/iAMPCN — skipping."
+    else
+        info "Cloning iAMPCN into third_party/iAMPCN (1.3 GB, this takes a while) ..."
+        mkdir -p "${SCRIPT_DIR}/third_party"
+        rm -rf "${ia_dir}"
+        if git clone --depth 1 https://github.com/joy50706/iAMPCN "${ia_dir}"; then
+            ok "iAMPCN cloned."
+        else
+            fail "Could not clone iAMPCN — the predictor will report itself unavailable."
+        fi
+    fi
+
+    # The clone is only usable if the weights came with it: a shallow clone
+    # that hit a quota leaves the code but not the 230 checkpoints.
+    if [ ! -f "${ia_dir}/models/AMP_1st/textcnn_cdhit_40_0.pth.tar" ]; then
+        fail "iAMPCN clone is missing its checkpoints under models/ — re-run after freeing disk space."
+    fi
+
+    if conda run -n iampcn_env python -c "import torch" &>/dev/null; then
+        ok "iampcn_env ready (predictor 22)."
+    else
+        fail "iampcn_env created but 'import torch' failed — check the environment."
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# ania_env
+# ---------------------------------------------------------------------------
+create_ania_env() {
+    echo ""
+    echo "── ania_env ──────────────────────────────"
+    if env_exists "ania_env"; then
+        ok "ania_env already exists — skipping."
+    else
+        info "Creating ania_env from envs/ania_env.yml (carries R as well as PyTorch) ..."
+        conda env create -f "${ENVS_DIR}/ania_env.yml"
+        ok "ania_env created."
+    fi
+
+    # --recurse-submodules is required: ANIA vendors iFeature and its own
+    # logging toolkit as submodules, and src/ imports from them.
+    local an_dir="${SCRIPT_DIR}/third_party/ANIA"
+    if [ -f "${an_dir}/src/inference/ania_predictor.py" ] \
+       && [ -f "${an_dir}/weights/ANIA_SA.pt" ]; then
+        ok "ANIA already cloned at third_party/ANIA — skipping."
+    else
+        info "Cloning ANIA into third_party/ANIA ..."
+        mkdir -p "${SCRIPT_DIR}/third_party"
+        rm -rf "${an_dir}"
+        if git clone --depth 1 --recurse-submodules \
+                https://github.com/SilverGojo4/ANIA "${an_dir}"; then
+            ok "ANIA cloned (weights are only 1.1 MB each)."
+        else
+            fail "Could not clone ANIA — the predictor will report itself unavailable."
+        fi
+    fi
+
+    for code in SA EC PA; do
+        if [ ! -f "${an_dir}/weights/ANIA_${code}.pt" ]; then
+            fail "ANIA clone is missing weights/ANIA_${code}.pt."
+        fi
+    done
+
+    # Both halves are checked, because rpy2 imports cleanly with no R
+    # present and only fails later, at initr().
+    if conda run -n ania_env python -c \
+        "import os, sys, torch; os.environ.setdefault('R_HOME', os.path.join(sys.prefix, 'lib', 'R')); from rpy2.robjects.packages import importr; importr('kaos')" \
+        &>/dev/null; then
+        ok "ania_env ready — PyTorch and R/kaos both load (predictor 23)."
+    else
+        fail "ania_env created but PyTorch or R/kaos failed to load — check the environment."
+    fi
+}
+
 TARGET="${1:-all}"
 
 case "$TARGET" in
     --status)   show_status ;;
-    all)        create_pega_env; create_macrel_env; create_amplify_env; create_hemo_env; create_tox_env; create_toxipep_env ;;
+    all)        create_pega_env; create_macrel_env; create_amplify_env; create_hemo_env; create_tox_env; create_toxipep_env; \
+                create_ampid_env; create_iampcn_env; create_ania_env ;;
     pega)       create_pega_env ;;
     macrel)     create_macrel_env ;;
     amplify)    create_amplify_env ;;
     hemo)       create_hemo_env ;;
     tox)        create_tox_env ;;
     toxipep)    create_toxipep_env ;;
+    ampid)      create_ampid_env ;;
+    iampcn)     create_iampcn_env ;;
+    ania)       create_ania_env ;;
     *)
         echo "Unknown argument: $TARGET"
-        echo "Usage: bash setup_environments.sh [all|pega|macrel|amplify|hemo|tox|toxipep|--status]"
+        echo "Usage: bash setup_environments.sh [all|pega|macrel|amplify|hemo|tox|toxipep|ampid|iampcn|ania|--status]"
         exit 1
         ;;
 esac

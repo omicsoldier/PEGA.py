@@ -1,0 +1,34 @@
+name: iampcn_env
+channels:
+  # pytorch first so the cpuonly build wins: the default PyPI torch wheel
+  # bundles CUDA and is ~5.7 GB, against a few hundred MB here, and no
+  # part of PEGA's use of iAMPCN touches a GPU.
+  - pytorch
+  - conda-forge
+  - nodefaults
+
+# iAMPCN (activity against specific target classes).
+#
+# Its own README asks for Python 3.8 with torch 1.12.1, numpy 1.23.1,
+# pandas 1.4.2 and scikit-learn 1.1.1. None of that is load-bearing: the
+# checkpoints are plain state_dicts of a hand-written CNN, not pickled
+# estimators, so there is no serialisation format to match. Verified by
+# loading one under torch 2.16 and numpy 2.4 and running a forward pass.
+# A current Python is therefore preferred over a 2019-era one.
+#
+# PEGA does not run the authors' predict.py — see pega/runners/iampcn.py
+# for why — so Flask and Flask-PyMongo, which their requirements list for
+# the web server, are not installed.
+
+dependencies:
+  - python=3.11
+  - pip
+  # cpuonly is the point of the channel ordering above.
+  - pytorch
+  - cpuonly
+  - numpy
+  - pandas
+  - scipy
+  - scikit-learn
+  - biopython
+  - tqdm

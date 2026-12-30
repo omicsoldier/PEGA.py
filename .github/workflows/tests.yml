@@ -1,0 +1,99 @@
+name: tests
+
+# PEGA's predictors live in six conda environments that take tens of minutes
+# to build, so CI deliberately does NOT install them. What it does cover is
+# everything that does not need one: the operators, the population helpers,
+# the three optimisers, the cutoffs and the verdict, the CLI wiring, and the
+# whole engine driven by a synthetic objective with a known optimum.
+#
+# The predictor-dependent checks live in tests/test_all.py::test_all, marked
+# conda_required, and are deselected below. They are run by hand on a machine
+# that has the environments.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to the same branch supersedes an in-flight run.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The range pyproject claims. 3.10 is what envs/pega_env.yml pins
+        # and is therefore the one that matters most.
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The model weights are Git LFS pointers. CI never loads them —
+          # no predictor runs here — so fetching ~106 MB would buy nothing.
+          lfs: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install
+        # The base dependencies plus pytest and ruff. Not [deep] or
+        # [modlamp]: TensorFlow and PyTorch are only needed by predictors,
+        # which CI does not run.
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Check that PEGA imports and the registry discovers everything
+        # A predictor module that fails to import only warns, so the suite
+        # can pass while the registry has quietly lost one. 22 is the
+        # current count; update it deliberately when a predictor is added.
+        run: |
+          python -c "
+          from pega.registry import registry
+          expected = 23
+          found = registry.list_all()
+          print(f'{len(found)} predictors discovered')
+          assert len(found) == expected, \
+              f'expected {expected} predictors, found {len(found)}: {sorted(p.name for p in found)}'
+          "
+
+      - name: Tests
+        run: pytest -v --deselect tests/test_all.py::test_all
+
+      - name: CLI smoke test
+        # Catches an argparse or import error in a subcommand that the unit
+        # tests construct directly rather than through main().
+        run: |
+          PEGA --version
+          PEGA list --cutoffs
+          for sub in list score screen evolve validate setup download-models; do
+            PEGA "$sub" --help > /dev/null
+          done
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+      - run: python -m pip install ruff
+      - name: Ruff
+        # Zero findings as of the commit that added this workflow. Keeping
+        # it at zero is the point: with a backlog, a new finding hides in
+        # the noise.
+        run: ruff check pega/ tests/

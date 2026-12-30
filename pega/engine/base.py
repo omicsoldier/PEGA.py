@@ -53,10 +53,9 @@ Storn, R. & Price, K. (1997). Differential evolution. Journal of Global
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 import numpy as np
 import pandas as pd

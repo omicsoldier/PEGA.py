@@ -39,7 +39,7 @@ _CHECKPOINT = "facebook/esm2_t6_8M_UR50D"
 def _build_model(device):
     """Build the AMP-CG model architecture."""
     import torch
-    import torch.nn as nn
+    from torch import nn
     from transformers import AutoModelForSequenceClassification
 
     class AMPCGModel(nn.Module):
@@ -103,8 +103,8 @@ class AMPCGPredictor(BasePredictor):
     @classmethod
     def is_available(cls) -> bool:
         try:
-            import torch          # noqa: F401
-            import transformers   # noqa: F401
+            import torch  # noqa: F401
+            import transformers  # noqa: F401
             return True
         except ImportError:
             return False
@@ -116,9 +116,10 @@ class AMPCGPredictor(BasePredictor):
             return cls._model, cls._tokenizer, cls._device
 
         import logging
+
         import torch
-        from transformers import AutoTokenizer
         import transformers
+        from transformers import AutoTokenizer
 
         # PEGA already parallelises across predictors/chunks via --jobs;
         # without this, PyTorch also tries to use every core on the node for

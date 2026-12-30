@@ -8,7 +8,9 @@ version = "0.1.0"
 description = "Peptide Evolution via Genetic Algorithm — multi-predictor scoring for antimicrobial peptide research"
 readme = "README.md"
 license = { file = "LICENSE" }
-requires-python = ">=3.9"
+# Matches envs/pega_env.yml, which pins 3.10 for TensorFlow and
+# modlAMP compatibility. Nothing tests 3.9, so it is not claimed.
+requires-python = ">=3.10"
 authors = [
   { name = "omicsoldier", email = "your@email.com" }
 ]
@@ -22,7 +24,6 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Bio-Informatics",
   "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
@@ -47,7 +48,10 @@ modlamp = [
   "joblib>=1.3",
   "modlamp>=4.3",
 ]
-all = ["PEGA.py[deep]", "PEGA.py[modlamp]"]
+# Self-references must use the *distribution* name (pega-amp), not the
+# repository name: with "PEGA.py" here, pip install "pega-amp[all]"
+# goes looking for a different, non-existent package and fails.
+all = ["pega-amp[deep]", "pega-amp[modlamp]"]
 dev = ["pytest>=7.0", "pytest-cov", "ruff"]
 
 [project.urls]
@@ -67,7 +71,14 @@ include = ["pega*"]
 
 [tool.ruff]
 line-length = 88
-target-version = "py39"
+# Matches envs/pega_env.yml, which pins Python 3.10.
+target-version = "py310"
+
+[tool.ruff.lint.per-file-ignores]
+# The module is named after the tool it wraps (amPEPpy), which is how the
+# predictor is referred to everywhere including its own paper. Renaming it
+# to satisfy the naming rule would change the import path for no gain.
+"pega/predictors/amPEPpy.py" = ["N999"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

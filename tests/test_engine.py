@@ -12,6 +12,8 @@ so a run that works should climb towards K/R/L/F-rich sequences.
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -379,7 +381,7 @@ def test_de_population_never_worsens(start):
     obj = Objective(score_fn=synthetic)
     result = run_de(start, obj, iterations=12, seed=0, verbose=False)
     means = list(result.history["mean"])
-    assert all(b >= a - 1e-9 for a, b in zip(means, means[1:])), (
+    assert all(b >= a - 1e-9 for a, b in itertools.pairwise(means)), (
         f"DE's population mean decreased: {means}"
     )
 
@@ -719,8 +721,9 @@ def test_parse_weights_handles_signs_and_errors():
 
 def test_evolve_command_accepts_weights(fake_registry, tmp_path):
     """--weights must reach the objective and produce a run."""
-    from pega.cli import main
     import sys
+
+    from pega.cli import main
 
     out = tmp_path / "weighted"
     original = sys.argv

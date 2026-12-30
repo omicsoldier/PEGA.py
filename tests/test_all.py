@@ -78,8 +78,11 @@ def run_offline() -> None:
     section("1 · CROSSOVER  (pega.operators.crossover)")
 
     from pega.operators.crossover import (
-        crossover, available_methods, experimental_methods,
-        single_point_crossover, two_point_crossover,
+        available_methods,
+        crossover,
+        experimental_methods,
+        single_point_crossover,
+        two_point_crossover,
         uniform_crossover,
     )
 
@@ -104,7 +107,7 @@ def run_offline() -> None:
     for _ in range(50):
         c1, c2 = uniform_crossover(P1, P2)
         for i, (a, b) in enumerate(zip(c1, c2)):
-            if not ({a, b} == {P1[i], P2[i]}):
+            if {a, b} != {P1[i], P2[i]}:
                 check(False, f"uniform: pos {i} broken: got {a},{b} expected {{{P1[i]},{P2[i]}}}")
                 break
         else:
@@ -150,8 +153,15 @@ def run_offline() -> None:
     section("2 · MUTATION  (pega.operators.mutation)")
 
     from pega.operators.mutation import (
-        mutate, insert_aa, delete_aa,
-        available_strategies, BLOSUM62, PAM30, PAM250, PROPERTY_GROUPS, _AA_TO_GROUP,
+        _AA_TO_GROUP,
+        BLOSUM62,
+        PAM30,
+        PAM250,
+        PROPERTY_GROUPS,
+        available_strategies,
+        delete_aa,
+        insert_aa,
+        mutate,
     )
 
     SEQ = "ACDEFGHIKL"
@@ -299,9 +309,15 @@ def run_with_predictors() -> None:
     section("4 · POPULATION  (pega.population — real predictors)")
 
     from pega.population import (
-        generate_random, generate_from_seed, generate_from_fasta,
-        score_sequences, compute_fitness, calculate_statistics,
-        log_generation, to_fasta, from_fasta,
+        calculate_statistics,
+        compute_fitness,
+        from_fasta,
+        generate_from_fasta,
+        generate_from_seed,
+        generate_random,
+        log_generation,
+        score_sequences,
+        to_fasta,
     )
 
     print("\n  ── generate_random ──")

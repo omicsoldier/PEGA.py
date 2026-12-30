@@ -13,9 +13,9 @@ __author__ = "omicsoldier"
 __license__ = "MIT"
 
 __all__ = [
-    "score",
-    "list_predictors",
     "__version__",
+    "list_predictors",
+    "score",
 ]
 
 

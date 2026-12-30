@@ -63,10 +63,19 @@ LIABILITY_GROUPS: dict[str, dict[str, float]] = {
         "hemolysis_macrel_score": 0.5,
         "hemopi2_score": 0.45,
         "hemopi2_esm_score": 0.55,
+        # Only present when PEGA_IAMPCN_HEADS asks for it; iAMPCN's
+        # default head set does not include it, because the three columns
+        # above already cover haemolysis. Registered here all the same, so
+        # that enabling it makes it a veto rather than leaving a column
+        # named "hemolytic" to be read as evidence of activity.
+        "iampcn_hemolytic_score": 0.5,
     },
     "toxicity": {
         "toxinpred3_score": 0.38,
         "toxipep_score": 0.5,
+        # As above: off by default, a veto when switched on.
+        "iampcn_cytotoxic_score": 0.5,
+        "iampcn_anti_mammalian_cells_score": 0.5,
     },
     "allergenicity": {
         "algpred2_score": 0.3,
@@ -85,6 +94,17 @@ LIABILITY_CUTOFFS: dict[str, float] = {
     for cols in LIABILITY_GROUPS.values()
     for col, ceiling in cols.items()
 }
+
+#: Columns that report a predicted potency rather than a probability.
+#: ANIA's log MIC values are a concentration: unbounded, and lower is
+#: better, which is the opposite of every ``*_score`` column. They get
+#: their own group so the output places them deliberately, and they take
+#: no part in the verdict — there is no published cutoff to apply, and a
+#: µM value cannot join a vote taken on [0, 1] probabilities.
+#:
+#: They are not named ``*_score``, so :func:`activity_columns` already
+#: excludes them by suffix; this tuple is what *places* them.
+POTENCY_SUFFIX = "_logMIC"
 
 _ID_COLUMNS = ("seq_name", "pep_id", "original_header", "seq_aa")
 
@@ -113,6 +133,16 @@ def ensemble_columns(df: pd.DataFrame) -> list[str]:
     return [c for c in df.columns if c.startswith("ensemble_")]
 
 
+def potency_columns(df: pd.DataFrame) -> list[str]:
+    """Return the predicted-potency columns, in table order.
+
+    Currently ANIA's per-species log MIC values. Informational: see
+    :data:`POTENCY_SUFFIX` for why they are neither an activity score nor
+    a liability.
+    """
+    return [c for c in df.columns if c.endswith(POTENCY_SUFFIX)]
+
+
 def liability_columns(df: pd.DataFrame, group: str | None = None) -> list[str]:
     """Return the liability columns present, in output order.
 
@@ -129,16 +159,19 @@ def liability_columns(df: pd.DataFrame, group: str | None = None) -> list[str]:
 def order_columns(df: pd.DataFrame) -> list[str]:
     """Return ``df``'s columns grouped for output.
 
-    Identifiers, the verdict, activity scores, ensembles, then the
-    liability groups: haemolysis, toxicity, allergenicity. Anything that
-    fits no group keeps its relative order and goes last, so this never
-    drops a column.
+    Identifiers, the verdict, activity scores, ensembles, predicted
+    potency, then the liability groups: haemolysis, toxicity,
+    allergenicity. Anything that fits no group keeps its relative order
+    and goes last, so this never drops a column.
     """
     ordered: list[str] = [c for c in _ID_COLUMNS if c in df.columns]
     if VERDICT_COLUMN in df.columns:
         ordered.append(VERDICT_COLUMN)
     ordered += activity_columns(df)
     ordered += ensemble_columns(df)
+    # Potency sits with the activity side of the table, after the
+    # probabilities it complements, and before the liabilities.
+    ordered += potency_columns(df)
     for group in LIABILITY_GROUPS:
         ordered += liability_columns(df, group)
 
