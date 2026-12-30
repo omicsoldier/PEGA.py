@@ -617,6 +617,9 @@ PEGA evolve -a de --seed-peptide GIGKFLHSAKKFGKAFVGEIMNS -i 30 --seed 0
 
 # Particle swarm, scattering the worst particles when it collapses
 PEGA evolve -a pso --reinit 0.3 --patience 5
+
+# Reward activity and penalise haemolysis in one fitness
+PEGA evolve --weights ensemble_AMP_class_score=0.6 hemopi2_score=-0.4
 ```
 
 Each run writes `best.fasta`, `population.fasta`, `population.tsv` and
@@ -705,8 +708,52 @@ parents = elitism(pop, n=10)
 `score_sequences(..., fitness=...)` and `Objective(fitness=...)` take the
 same argument, so a run does not have to call `compute_fitness` itself.
 
-A single predictor is the intended mode for now; a weighted or dynamic
-fitness function comes later.
+#### Weighted fitness — how a liability belongs in one
+
+Selection maximises, so a haemolysis score as `fitness` would evolve
+peptides *towards* haemolysis, and `compute_fitness` refuses it. A
+**negative weight** expresses the same concern correctly:
+
+```bash
+PEGA evolve --weights ensemble_AMP_class_score=0.6 hemopi2_score=-0.4
+```
+
+```python
+pop = compute_fitness(pop, weights={
+    "ensemble_AMP_class_score": 0.6,   # reward activity
+    "hemopi2_score": -0.4,             # penalise haemolysis
+})
+```
+
+So the rule is not "no liability columns" but "a liability column only
+with a negative weight"; a positive one still raises, naming the fix.
+
+The scale is `(Σ wᵢ·sᵢ + Σ|wᵢ| over negative wᵢ) / Σ|wᵢ|`. Weights are
+normalised, so doubling them all changes nothing, and the shift puts the
+worst possible peptide at 0.0 rather than below it — without it, the
+selection operators' `clip(lower=0)` would flatten every
+liability-dominated peptide onto the same value and destroy the gradient
+among them.
+
+`Objective` keeps each peptide's **per-predictor scores** alongside the
+combined fitness, so `set_weights()` re-ranks what is already known and
+returns how many peptides it re-ranked without a predictor call. That is
+what makes a weight schedule affordable: the predictors are the expensive
+part and their output does not change when the weights do.
+
+> **Read this before tuning weights.** A weighted sum reaches only the
+> *convex* parts of a Pareto front — solutions in a non-convex region are
+> unreachable by any weight vector (Das & Dennis 1997,
+> [doi:10.1007/BF01197559](https://doi.org/10.1007/BF01197559)), and the
+> Pareto set "contains the solution to every scalarization problem with
+> any choice of weighting factors" (Fromer & Coley 2023,
+> [doi:10.1016/j.patter.2023.100678](https://doi.org/10.1016/j.patter.2023.100678)).
+> Porto et al. (2018,
+> [doi:10.1038/s41467-018-03746-3](https://doi.org/10.1038/s41467-018-03746-3))
+> also report that measured MICs did not correlate with their fitness
+> values at all. Treat hand-tuned weights as a convenience, not as a
+> calibrated trade-off; a multi-objective run would subsume the whole
+> family of weightings at once.
 
 **Liability columns are refused as fitness.** Selection maximises, so
 using `hemopi2_score` or `toxinpred3_score` would evolve the population
@@ -736,6 +783,7 @@ PEGA/
 │   ├── cutoffs.py            # PASS/FAIL cutoffs + column grouping
 │   ├── utils.py              # scoring + screen orchestration
 │   └── cli.py                # PEGA CLI
+├── reports/                  # research reports with verified citations
 ├── tests/
 │   └── data/test.fasta
 └── pyproject.toml

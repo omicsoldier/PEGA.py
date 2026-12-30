@@ -59,3 +59,7 @@ RES_*.out
 
 # ToxiPep clone (no licence file upstream, so not vendored)
 third_party/
+
+# Deep-research working notes. The synthesised report in reports/ is
+# tracked; the raw per-topic notes behind it are large and are not.
+research_notes/

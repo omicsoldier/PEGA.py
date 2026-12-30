@@ -233,9 +233,16 @@ class Objective:
         Which score to maximise — a predictor name, its score column, or
         an ensemble column. ``None`` uses the geometric mean across every
         individual predictor, as the GA has always done. Liability
-        columns are refused upstream by
-        :func:`pega.population.compute_fitness`, since maximising one
-        would evolve peptides *towards* haemolysis or toxicity.
+        columns are refused, since maximising one would evolve peptides
+        *towards* haemolysis or toxicity.
+    weights : dict[str, float] or None
+        A weighted combination of columns instead of a single one, as
+        :func:`pega.population.compute_fitness` defines it. Mutually
+        exclusive with ``fitness``. A **negative** weight is how a
+        liability belongs in a fitness function:
+        ``{"ensemble_AMP_class_score": 0.6, "hemopi2_score": -0.4}``
+        rewards activity and penalises haemolysis. Change it mid-run with
+        :meth:`set_weights`, which costs no predictor calls.
     predictor_names, exclude_predictors : list[str] or None
         Passed through to the scoring pipeline.
     jobs : int
@@ -248,13 +255,21 @@ class Objective:
     """
 
     fitness: str | None = None
+    weights: dict[str, float] | None = None
     predictor_names: list[str] | None = None
     exclude_predictors: list[str] | None = None
     jobs: int = 1
     score_fn: Callable[[list[str]], Sequence[float]] | None = None
 
-    #: sequence -> fitness, for every peptide scored so far.
+    #: sequence -> fitness under the *current* fitness/weights, for every
+    #: peptide scored so far.
     cache: dict[str, float] = field(default_factory=dict, repr=False)
+    #: sequence -> every score column the predictors returned for it. Kept
+    #: alongside the combined fitness so that changing the weights
+    #: recombines what is already known instead of re-scoring it — which
+    #: matters when one predictor pass costs minutes. Empty for a run
+    #: driven by score_fn, which returns a scalar and nothing to recombine.
+    raw: dict[str, dict[str, float]] = field(default_factory=dict, repr=False)
     evaluations: int = 0
     cache_hits: int = 0
     #: The most recent batch's full scored frame, kept so a run can return
@@ -283,6 +298,42 @@ class Objective:
 
         return np.array([self.cache[s] for s in sequences], dtype=float)
 
+    def set_weights(self, weights: dict[str, float] | None) -> int:
+        """Change the weighting and recombine what is already cached.
+
+        Returns the number of peptides re-ranked without a predictor call.
+        This is what makes a weight schedule affordable: the predictors
+        are the expensive part and their output does not change when the
+        weights do.
+
+        Only peptides whose individual scores were kept can be
+        recombined, so a run driven by ``score_fn`` — which returns one
+        number and nothing to recombine — clears the cache instead and
+        pays for the next batch again.
+        """
+        self.weights = weights
+        self.fitness = None if weights else self.fitness
+        if not self.raw:
+            self.cache.clear()
+            return 0
+        self.cache = self._combine(self.raw)
+        return len(self.cache)
+
+    def _combine(self, raw: dict[str, dict[str, float]]) -> dict[str, float]:
+        """Apply the current fitness/weights to per-column scores."""
+        from pega.population import compute_fitness
+
+        sequences = list(raw)
+        frame = pd.DataFrame([raw[s] for s in sequences])
+        frame["seq_aa"] = sequences
+        combined = compute_fitness(
+            frame, fitness=self.fitness, weights=self.weights
+        )
+        return {
+            seq: float(value)
+            for seq, value in zip(sequences, combined["mean_geometric"])
+        }
+
     def _score(self, sequences: list[str], label: str) -> dict[str, float]:
         if self.score_fn is not None:
             values = list(self.score_fn(sequences))
@@ -310,9 +361,21 @@ class Objective:
             predictor_names=self.predictor_names,
             exclude_predictors=self.exclude_predictors,
             fitness=self.fitness,
+            weights=self.weights,
             jobs=self.jobs,
         )
         self.last_frame = frame
+
+        # Keep every score column, not just the combined fitness, so a
+        # later set_weights() can recombine instead of re-scoring.
+        score_cols = [c for c in frame.columns if c.endswith("_score")]
+        for row in frame.itertuples():
+            self.raw[str(row.seq_aa)] = {
+                col: float(getattr(row, col))
+                for col in score_cols
+                if pd.notna(getattr(row, col, None))
+            }
+
         return {
             str(row.seq_aa): float(row.mean_geometric)
             for row in frame.itertuples()

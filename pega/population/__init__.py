@@ -30,8 +30,9 @@ References
 ----------
 Goldberg, D.E. (1989). Genetic Algorithms in Search, Optimization and
   Machine Learning. Addison-Wesley.
-Porto, W.F. et al. (2012). Computational design of antimicrobial peptides.
-  BMC Bioinformatics, 13, S6.
+Porto, W.F. et al. (2018). In silico optimization of a guava antimicrobial
+  peptide enables combinatorial exploration for peptide design.
+  Nat. Commun. 9, 1490. doi:10.1038/s41467-018-03746-3
 """
 
 from __future__ import annotations
@@ -243,6 +244,7 @@ def score_sequences(
     predictor_names: list[str] | None = None,
     exclude_predictors: list[str] | None = None,
     fitness: str | None = None,
+    weights: dict[str, float] | None = None,
     jobs: int = 1,
 ) -> pd.DataFrame:
     """Score a list of sequences using the PEGA predictor pipeline.
@@ -265,6 +267,9 @@ def score_sequences(
         Which score selection should maximise, passed to
         :func:`compute_fitness`. ``None`` keeps the geometric mean across
         every individual predictor column.
+    weights : dict[str, float] or None
+        A weighted combination of columns, passed to
+        :func:`compute_fitness`. Mutually exclusive with ``fitness``.
     jobs : int
         Parallel workers for scoring. Default: 1.
 
@@ -313,7 +318,7 @@ def score_sequences(
     scored["seq_aa"] = scored["seq_name"].map(seq_map)
     # Forwarded, not defaulted: without this the fitness argument could
     # only be applied by calling compute_fitness again afterwards.
-    scored = compute_fitness(scored, fitness=fitness)
+    scored = compute_fitness(scored, fitness=fitness, weights=weights)
 
     # Reorder: identifiers → fitness → verdict → predictor scores → ensembles
     from pega.cutoffs import VERDICT_COLUMN
@@ -330,24 +335,80 @@ def score_sequences(
     return scored[cols].reset_index(drop=True)
 
 
+def resolve_column(name: str, df: pd.DataFrame) -> str:
+    """Return the DataFrame column that ``name`` refers to.
+
+    Accepts a column name as-is, or a predictor name, which is resolved
+    through the registry — a predictor's column is not its name plus
+    ``_score`` (``ampnet`` emits ``AMPnet_score``), so string
+    concatenation gets the case wrong.
+    """
+    if name in df.columns:
+        return name
+    from pega.registry import registry
+    try:
+        return registry.get(name).score_column()
+    except Exception:  # noqa: BLE001 - unknown name, caller reports it
+        return name
+
+
 def compute_fitness(
     df: pd.DataFrame,
     fitness: str | None = None,
+    weights: dict[str, float] | None = None,
 ) -> pd.DataFrame:
     """Set the fitness the selection operators maximise.
 
     The result always lands in ``mean_geometric``, whatever the source,
     because that is the column ``pega.operators.selection`` reads.
 
+    Three modes, in order of precedence:
+
+    ``weights``
+        A weighted combination of named columns. **A negative weight is
+        how a liability belongs in a fitness function**: selection
+        maximises, so ``{"ensemble_AMP_class_score": 0.6,
+        "hemopi2_score": -0.4}`` rewards activity and penalises
+        haemolysis. The result is rescaled to [0, 1] — see below.
+    ``fitness``
+        One column, used directly.
+    neither
+        The geometric mean across every individual predictor column, as
+        the GA has always done.
+
+    How a weighted fitness is scaled
+    --------------------------------
+    ``(Σ wᵢ·sᵢ + Σ|wᵢ| for negative wᵢ) / Σ|wᵢ|``
+
+    With scores in [0, 1] this maps the best possible peptide (every
+    positively-weighted score at 1, every negatively-weighted score at 0)
+    to 1.0 and the worst to 0.0. Without the shift a peptide dominated by
+    liabilities would score negative, and the selection operators clip at
+    zero, which would flatten every bad peptide onto the same value and
+    destroy the gradient among them.
+
+    A caution worth reading before tuning weights
+    ---------------------------------------------
+    A weighted sum can only reach the *convex* parts of a Pareto front;
+    solutions in a non-convex region are unreachable by any weight vector
+    (Das & Dennis 1997, doi:10.1007/BF01197559). And Porto et al. (2018,
+    doi:10.1038/s41467-018-03746-3) report that measured MICs did not
+    correlate with their fitness values at all. Treat hand-tuned weights
+    as a convenience, not as a calibrated trade-off.
+
     Parameters
     ----------
     df : pd.DataFrame
         Population DataFrame from ``score_sequences()``.
     fitness : str or None
-        Which score drives selection. A predictor name (``"ampnet"``), its
-        score column (``"AMPnet_score"``) or an ensemble column
-        (``"ensemble_AMP_class_score"``). ``None`` keeps the default: the
-        geometric mean across every individual predictor column.
+        Which single score drives selection. A predictor name
+        (``"ampnet"``), its score column (``"AMPnet_score"``) or an
+        ensemble column (``"ensemble_AMP_class_score"``).
+    weights : dict[str, float] or None
+        Column (or predictor) name to weight. Mutually exclusive with
+        ``fitness``. Weights need not sum to anything; they are
+        normalised. A liability column is accepted **only** with a
+        negative weight.
 
     Returns
     -------
@@ -357,24 +418,29 @@ def compute_fitness(
     Raises
     ------
     ValueError
-        If ``fitness`` names no usable column, or names a liability
-        column — selection maximises, so a haemolysis or toxicity score
-        would evolve the population *towards* that liability.
+        If both ``fitness`` and ``weights`` are given; if either names no
+        usable column; if ``weights`` is empty or every weight is zero;
+        or if a liability column is given a positive weight, or
+        ``fitness`` names one at all — selection maximises, so that would
+        evolve the population *towards* the liability.
     """
     exclude = {"seq_name", "seq_aa", "original_header", "mean_geometric"}
+
+    if fitness is not None and weights:
+        raise ValueError(
+            "Pass either fitness or weights, not both: fitness names one "
+            "column, weights combines several, and there is no sensible "
+            "way to honour both at once."
+        )
+
+    if weights:
+        df["mean_geometric"] = _weighted_fitness(df, weights, exclude)
+        return df
 
     if fitness is not None:
         from pega.cutoffs import LIABILITY_COLUMNS
 
-        column = fitness
-        if column not in df.columns:
-            # A predictor's column is not its name plus "_score" — ampnet
-            # emits AMPnet_score — so resolve it through the registry.
-            from pega.registry import registry
-            try:
-                column = registry.get(fitness).score_column()
-            except Exception:
-                column = fitness
+        column = resolve_column(fitness, df)
         if column not in df.columns:
             available = [c for c in df.columns
                          if c.endswith("_score") and c not in exclude]
@@ -406,6 +472,65 @@ def compute_fitness(
     log_scores = np.log(df[score_cols].fillna(0).clip(lower=0) + 1e-9)
     df["mean_geometric"] = np.exp(log_scores.mean(axis=1))
     return df
+
+
+def _weighted_fitness(
+    df: pd.DataFrame,
+    weights: dict[str, float],
+    exclude: set[str],
+) -> pd.Series:
+    """Combine several score columns into one fitness in [0, 1].
+
+    See :func:`compute_fitness` for the formula and the caveats.
+    """
+    from pega.cutoffs import LIABILITY_COLUMNS
+
+    resolved: dict[str, float] = {}
+    missing: list[str] = []
+    for name, weight in weights.items():
+        column = resolve_column(name, df)
+        if column not in df.columns:
+            missing.append(name)
+            continue
+        if column in LIABILITY_COLUMNS and weight > 0:
+            raise ValueError(
+                f"'{column}' scores a liability, where higher is worse, so a "
+                f"positive weight ({weight}) would select *for* it. Give it a "
+                "negative weight to penalise it instead."
+            )
+        resolved[column] = float(weight)
+
+    if missing:
+        available = [c for c in df.columns
+                     if c.endswith("_score") and c not in exclude]
+        raise ValueError(
+            f"These fitness weights match no column in the population: "
+            f"{missing}. Available: {available}"
+        )
+    if not resolved:
+        raise ValueError("weights is empty — nothing to combine.")
+
+    total = sum(abs(w) for w in resolved.values())
+    if total == 0:
+        raise ValueError(
+            "Every fitness weight is zero, which leaves no way to rank "
+            "anything."
+        )
+
+    # Scores outside [0, 1] would break the shift below, so they are
+    # clipped rather than silently skewing the scale. Every PEGA
+    # predictor reports a probability, so this only bites on a column
+    # supplied from elsewhere.
+    combined = pd.Series(0.0, index=df.index)
+    for column, weight in resolved.items():
+        values = pd.to_numeric(df[column], errors="coerce").fillna(0).clip(0, 1)
+        combined = combined + weight * values
+
+    # Shift by the negative mass so the worst possible peptide sits at 0
+    # instead of below it, where the selection operators' clip(lower=0)
+    # would flatten every bad peptide onto the same value.
+    shift = sum(-w for w in resolved.values() if w < 0)
+    return (combined + shift) / total
 
 
 # ---------------------------------------------------------------------------

@@ -283,6 +283,33 @@ def cmd_screen(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_weights(pairs: list[str] | None) -> dict[str, float] | None:
+    """Parse ``--weights COL=W ...`` into a mapping.
+
+    Kept separate so a malformed value is reported as a plain message
+    rather than argparse's traceback, and so the sign is preserved:
+    a negative weight is the whole point for a liability column.
+    """
+    if not pairs:
+        return None
+    weights: dict[str, float] = {}
+    for pair in pairs:
+        if "=" not in pair:
+            raise ValueError(
+                f"--weights expects COLUMN=WEIGHT, got {pair!r}. "
+                "Example: --weights ensemble_AMP_class_score=0.6 "
+                "hemopi2_score=-0.4"
+            )
+        name, _, raw = pair.partition("=")
+        try:
+            weights[name.strip()] = float(raw)
+        except ValueError:
+            raise ValueError(
+                f"--weights got a non-numeric weight in {pair!r}."
+            ) from None
+    return weights
+
+
 def cmd_evolve(args: argparse.Namespace) -> int:
     """Design peptides with the GA, PSO or differential evolution."""
     if args.quiet:
@@ -323,15 +350,28 @@ def cmd_evolve(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
+    try:
+        weights = _parse_weights(args.weights)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
     objective = Objective(
-        fitness=args.fitness,
+        fitness=None if weights else args.fitness,
+        weights=weights,
         exclude_predictors=args.exclude or None,
         jobs=args.jobs,
     )
 
     if not args.quiet:
         console.print(f"  Algorithm  : [bold]{args.algorithm.upper()}[/bold]")
-        console.print(f"  Fitness    : {args.fitness or 'geometric mean of all predictors'}")
+        if weights:
+            terms = "  ".join(f"{k}={v:+g}" for k, v in weights.items())
+            console.print(f"  Fitness    : weighted — {terms}")
+        else:
+            console.print(
+                f"  Fitness    : {args.fitness or 'geometric mean of all predictors'}"
+            )
         console.print(f"  Population : {len(initial)} × {args.length} aa  ({origin})")
         console.print(f"  Iterations : {args.iterations}")
         console.print(f"  Output     : {args.out}/")
@@ -537,6 +577,14 @@ def _build_parser() -> argparse.ArgumentParser:
                           "maximise, e.g. ensemble_AMP_class_score. Default: "
                           "the geometric mean across every predictor. "
                           "Liability columns are refused.")
+    evp.add_argument("--weights", "-W", nargs="+", metavar="COL=W",
+                     help="Maximise a weighted combination instead of one "
+                          "score, e.g. --weights "
+                          "ensemble_AMP_class_score=0.6 hemopi2_score=-0.4. "
+                          "A NEGATIVE weight penalises a column, which is "
+                          "the only way a liability may appear. Weights are "
+                          "normalised, and the result is rescaled to [0, 1]. "
+                          "Overrides --fitness.")
     evp.add_argument("--population", "-n", type=int, default=32, metavar="N",
                      help="Individuals per generation (default: 32).")
     evp.add_argument("--length", "-l", type=int, default=20, metavar="N",

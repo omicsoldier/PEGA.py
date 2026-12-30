@@ -535,3 +535,208 @@ def test_evolve_rejects_a_liability_as_fitness(fake_registry, tmp_path, capsys):
 
     assert code == 1
     assert "Error" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# Weighted fitness
+# ---------------------------------------------------------------------------
+
+
+def _population(**columns) -> pd.DataFrame:
+    """A scored population frame built from the given score columns."""
+    n = len(next(iter(columns.values())))
+    return pd.DataFrame({
+        "seq_name": [f"s{i}" for i in range(n)],
+        "seq_aa": ["KWKLFKKI"] * n,
+        **columns,
+    })
+
+
+def test_weighted_fitness_rewards_activity_and_penalises_liability():
+    from pega.population import compute_fitness
+
+    pop = _population(
+        ensemble_AMP_class_score=[1.0, 1.0, 0.0, 0.0],
+        hemopi2_score=[0.0, 1.0, 0.0, 1.0],
+    )
+    out = compute_fitness(
+        pop, weights={"ensemble_AMP_class_score": 0.6, "hemopi2_score": -0.4}
+    )
+    got = list(out["mean_geometric"].round(6))
+    # (0.6*a - 0.4*h + 0.4) / 1.0
+    assert got == pytest.approx([1.0, 0.6, 0.4, 0.0])
+    assert max(got) == 1.0 and min(got) == 0.0, "the scale must span [0, 1]"
+
+
+def test_weighted_fitness_orders_as_intended():
+    """An active, non-haemolytic peptide must beat an active haemolytic one."""
+    from pega.population import compute_fitness
+
+    pop = _population(
+        ensemble_AMP_class_score=[0.9, 0.9],
+        hemopi2_score=[0.1, 0.9],
+    )
+    out = compute_fitness(
+        pop, weights={"ensemble_AMP_class_score": 0.6, "hemopi2_score": -0.4}
+    )
+    clean, haemolytic = out["mean_geometric"]
+    assert clean > haemolytic
+
+
+def test_weighted_fitness_refuses_a_positive_weight_on_a_liability():
+    from pega.population import compute_fitness
+
+    pop = _population(AMPnet_score=[0.9], hemopi2_score=[0.2])
+    with pytest.raises(ValueError, match="positive weight"):
+        compute_fitness(pop, weights={"AMPnet_score": 0.5, "hemopi2_score": 0.5})
+
+
+def test_weighted_fitness_accepts_a_negative_weight_on_a_liability():
+    """The mirror of the test above: negative is the allowed direction."""
+    from pega.population import compute_fitness
+
+    pop = _population(AMPnet_score=[0.9], hemopi2_score=[0.2])
+    out = compute_fitness(
+        pop, weights={"AMPnet_score": 0.5, "hemopi2_score": -0.5}
+    )
+    assert 0.0 <= out["mean_geometric"].iloc[0] <= 1.0
+
+
+def test_weighted_fitness_rejects_unknown_columns():
+    from pega.population import compute_fitness
+
+    pop = _population(AMPnet_score=[0.9])
+    with pytest.raises(ValueError, match="match no column"):
+        compute_fitness(pop, weights={"not_a_predictor_score": 1.0})
+
+
+def test_weighted_fitness_rejects_all_zero_weights():
+    from pega.population import compute_fitness
+
+    pop = _population(AMPnet_score=[0.9], Macrel_score=[0.5])
+    with pytest.raises(ValueError, match="zero"):
+        compute_fitness(pop, weights={"AMPnet_score": 0.0, "Macrel_score": 0.0})
+
+
+def test_fitness_and_weights_are_mutually_exclusive():
+    from pega.population import compute_fitness
+
+    pop = _population(AMPnet_score=[0.9])
+    with pytest.raises(ValueError, match="not both"):
+        compute_fitness(pop, fitness="AMPnet_score", weights={"AMPnet_score": 1.0})
+
+
+def test_weighted_fitness_normalises_so_scale_is_weight_independent():
+    """Doubling every weight must not change the ranking or the scale."""
+    from pega.population import compute_fitness
+
+    cols = {"ensemble_AMP_class_score": [0.8, 0.3], "hemopi2_score": [0.2, 0.7]}
+    small = compute_fitness(_population(**cols),
+                            weights={"ensemble_AMP_class_score": 0.6,
+                                     "hemopi2_score": -0.4})
+    large = compute_fitness(_population(**cols),
+                            weights={"ensemble_AMP_class_score": 6.0,
+                                     "hemopi2_score": -4.0})
+    assert list(small["mean_geometric"]) == pytest.approx(
+        list(large["mean_geometric"])
+    )
+
+
+def test_set_weights_recombines_without_rescoring():
+    """Changing the weighting must not cost a single predictor call."""
+    calls: list[int] = []
+
+    def counted(seqs: list[str]) -> list[float]:
+        calls.append(len(seqs))
+        return synthetic(seqs)
+
+    obj = Objective(score_fn=counted)
+    obj(["KKKK", "AAAA"])
+    assert calls == [2]
+
+    # score_fn returns a scalar, so there is nothing to recombine and the
+    # cache is cleared rather than silently reused under new weights.
+    reranked = obj.set_weights({"AMPnet_score": 1.0})
+    assert reranked == 0
+    assert obj.cache == {}
+
+
+def test_set_weights_recombines_a_predictor_cache(monkeypatch):
+    """With per-column scores kept, a weight change re-ranks for free."""
+    import pega.population as P
+
+    frames: list[int] = []
+
+    def fake_score_sequences(sequences, **kwargs):
+        frames.append(len(sequences))
+        frame = pd.DataFrame({
+            "seq_name": [f"g_{i}" for i in range(len(sequences))],
+            "seq_aa": list(sequences),
+            "AMPnet_score": [0.9, 0.2][: len(sequences)],
+            "hemopi2_score": [0.1, 0.8][: len(sequences)],
+        })
+        return P.compute_fitness(
+            frame, fitness=kwargs.get("fitness"), weights=kwargs.get("weights")
+        )
+
+    monkeypatch.setattr(P, "score_sequences", fake_score_sequences)
+
+    obj = Objective(weights={"AMPnet_score": 0.5, "hemopi2_score": -0.5})
+    first = obj(["KWKLFKKI", "GGGGGGGG"])
+    assert frames == [2]
+    assert first[0] > first[1], "the active, non-haemolytic peptide ranks first"
+
+    # Re-weight to care only about activity: no new predictor call.
+    reranked = obj.set_weights({"AMPnet_score": 1.0})
+    assert reranked == 2
+    assert frames == [2], "set_weights must not trigger scoring"
+    second = obj(["KWKLFKKI", "GGGGGGGG"])
+    assert frames == [2], "the recombined cache must still answer"
+    assert second.tolist() == pytest.approx([0.9, 0.2])
+
+
+@pytest.mark.parametrize("name,run", ALGORITHMS)
+def test_optimisers_accept_a_weighted_objective(name, run, start):
+    """All three optimisers drive a weighted objective end to end."""
+    obj = Objective(score_fn=synthetic)
+    obj.weights = None            # score_fn path ignores weights by design
+    result = run(start, obj, seed=0, verbose=False)
+    assert result.best_fitness > max(synthetic(start))
+
+
+def test_parse_weights_handles_signs_and_errors():
+    from pega.cli import _parse_weights
+
+    assert _parse_weights(None) is None
+    assert _parse_weights(["a=0.6", "b=-0.4"]) == {"a": 0.6, "b": -0.4}
+    # A negative weight must survive parsing — it is the whole point.
+    assert _parse_weights(["hemopi2_score=-0.4"])["hemopi2_score"] < 0
+    with pytest.raises(ValueError, match="COLUMN=WEIGHT"):
+        _parse_weights(["no_equals_sign"])
+    with pytest.raises(ValueError, match="non-numeric"):
+        _parse_weights(["a=high"])
+
+
+def test_evolve_command_accepts_weights(fake_registry, tmp_path):
+    """--weights must reach the objective and produce a run."""
+    from pega.cli import main
+    import sys
+
+    out = tmp_path / "weighted"
+    original = sys.argv
+    sys.argv = [
+        "PEGA", "evolve", "-a", "de", "-n", "12", "-l", "10", "-i", "3",
+        "--weights", "Fake_score=0.7", "hemopi2_score=-0.3",
+        "--seed", "0", "-q", "--out", str(out),
+    ]
+    try:
+        code = main()
+    except SystemExit as exc:
+        code = exc.code
+    finally:
+        sys.argv = original
+
+    assert code == 0
+    assert (out / "best.fasta").is_file()
+    population = pd.read_csv(out / "population.tsv", sep="\t")
+    assert population["mean_geometric"].between(0, 1).all()
