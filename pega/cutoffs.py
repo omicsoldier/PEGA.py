@@ -68,14 +68,14 @@ LIABILITY_GROUPS: dict[str, dict[str, float]] = {
         # above already cover haemolysis. Registered here all the same, so
         # that enabling it makes it a veto rather than leaving a column
         # named "hemolytic" to be read as evidence of activity.
-        "iAMPCN_hemolytic_score": 0.5,
+        "iampcn_hemolytic_score": 0.5,
     },
     "toxicity": {
         "toxinpred3_score": 0.38,
         "toxipep_score": 0.5,
         # As above: off by default, a veto when switched on.
-        "iAMPCN_cytotoxic_score": 0.5,
-        "iAMPCN_anti_mammalian_cells_score": 0.5,
+        "iampcn_cytotoxic_score": 0.5,
+        "iampcn_anti_mammalian_cells_score": 0.5,
     },
     "allergenicity": {
         "algpred2_score": 0.3,

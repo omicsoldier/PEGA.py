@@ -18,7 +18,7 @@ import os
 import pandas as pd
 import pytest
 
-from pega.cutoffs import LIABILITY_COLUMNS, activity_columns
+from pega.cutoffs import LIABILITY_COLUMNS, activity_columns, order_columns
 from pega.predictors.ampidentifier import (
     MODELS,
     AMPidentifierPredictor,
@@ -32,6 +32,7 @@ from pega.predictors.antibp3 import (
 from pega.predictors.iampcn import (
     DEFAULT_HEADS,
     HEAD_SET_VAR,
+    LIABILITY_HEADS,
     IAMPCNPredictor,
     head_column,
     selected_heads,
@@ -424,6 +425,43 @@ def test_iampcn_default_heads_are_known_and_fill_gaps():
                     "hemolytic", "cytotoxic", "anti_mammalian_cells"):
         assert covered in HEADS
         assert covered not in DEFAULT_HEADS
+
+
+def test_iampcn_column_case_follows_the_panel_convention():
+    """Activity keeps the tool's case; a liability is lowercase.
+
+    The panel splits on the column's role, not the tool — Macrel already
+    spans both with Macrel_score beside hemolysis_macrel_score — so a
+    liability head named iAMPCN_hemolytic_score would be the odd one out
+    among hemopi2_score, toxinpred3_score and algpred2_score.
+    """
+    assert head_column("antifungal") == "iAMPCN_antifungal_score"
+    assert head_column("hemolytic") == "iampcn_hemolytic_score"
+    assert head_column("cytotoxic") == "iampcn_cytotoxic_score"
+    assert head_column("anti_mammalian_cells") == (
+        "iampcn_anti_mammalian_cells_score"
+    )
+    assert LIABILITY_HEADS <= set(HEADS)
+    for head in HEADS:
+        column = head_column(head)
+        assert column.endswith("_score")
+        assert (head in LIABILITY_HEADS) == column.startswith("iampcn_")
+
+
+def test_iampcn_liability_heads_sit_with_the_other_liabilities():
+    """They must be grouped with their endpoint, not appended at the end."""
+    frame = pd.DataFrame(columns=[
+        "seq_name", "iAMPCN_antifungal_score", "iampcn_hemolytic_score",
+        "hemopi2_score", "iampcn_cytotoxic_score", "toxinpred3_score",
+        "algpred2_score",
+    ])
+    order = order_columns(frame)
+    # Haemolysis before toxicity before allergenicity, each new column
+    # inside its own group rather than trailing after all of them.
+    assert order.index("iampcn_hemolytic_score") > order.index("hemopi2_score")
+    assert order.index("iampcn_hemolytic_score") < order.index("toxinpred3_score")
+    assert order.index("iampcn_cytotoxic_score") > order.index("toxinpred3_score")
+    assert order.index("iampcn_cytotoxic_score") < order.index("algpred2_score")
 
 
 def test_iampcn_liability_heads_are_vetoes_not_activity():

@@ -162,8 +162,31 @@ def selected_heads() -> list[str]:
     return heads
 
 
+#: The heads that measure a liability rather than an activity. Their
+#: columns are named and grouped with the panel's other liability
+#: columns, and registered in :data:`pega.cutoffs.LIABILITY_GROUPS` as
+#: vetoes. Off by default; see :data:`DEFAULT_HEADS`.
+LIABILITY_HEADS: frozenset[str] = frozenset({
+    "hemolytic",
+    "cytotoxic",
+    "anti_mammalian_cells",
+})
+
+
 def head_column(head: str) -> str:
-    """Return the output column for one head."""
+    """Return the output column for one head.
+
+    Case follows the panel's convention, which splits on the column's
+    *role* rather than on the tool. Activity columns carry the tool's own
+    capitalisation (``Macrel_score``, ``AntiBP3_GP_score``,
+    ``AMPidentifier_score``); liability columns are lowercase
+    (``hemopi2_score``, ``toxinpred3_score``, ``algpred2_score``). Macrel
+    already spans both, as ``Macrel_score`` beside
+    ``hemolysis_macrel_score``. iAMPCN spans both for the same reason, so
+    it is named the same way.
+    """
+    if head in LIABILITY_HEADS:
+        return f"iampcn_{head}_score"
     return f"iAMPCN_{head}_score"
 
 

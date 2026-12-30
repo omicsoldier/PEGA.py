@@ -454,7 +454,19 @@ export PEGA_IAMPCN_HEADS="antifungal,antiviral,anticancer"
 > Three of the 22 heads are liabilities rather than activities
 > (`hemolytic`, `cytotoxic`, `anti_mammalian_cells`). They are off by
 > default, and registered as **vetoes** so that switching one on makes it
-> count against a peptide rather than for it.
+> count against a peptide rather than for it. Their columns are named and
+> grouped with the panel's other liability columns —
+> `iampcn_hemolytic_score` sits beside `hemopi2_score`,
+> `iampcn_cytotoxic_score` beside `toxinpred3_score`. The lowercase is
+> the convention, which splits on the column's *role* rather than on the
+> tool: Macrel already spans both, as `Macrel_score` beside
+> `hemolysis_macrel_score`.
+>
+> Verified end to end: melittin scores 0.588 and magainin 2 0.751 for
+> haemolysis (both genuinely are haemolytic), against insulin B chain
+> 0.011 and poly-Gly 0.010 — and the 0.5 ceiling duly fails the first
+> two. Every head returns a **continuous score in [0, 1]**, averaged over
+> its ten folds, exactly like every other column in the panel.
 >
 > The weights are **committed in the git repository** rather than
 > attached to a release, which is why this tool survives where
